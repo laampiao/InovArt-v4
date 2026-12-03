@@ -6,8 +6,25 @@ Em 3 de dezembro de 2026, foram definidos um [repositório próprio](https://git
 
 - **Configurado no código.** A V4 recebe URL, chave publicável e configuração do proxy por ambiente. O esquema, a taxonomia, as políticas RLS e as funções de banco estão nas 14 migrações versionadas. Os bastidores técnicos e o diagnóstico do commit `36c6b73` permanecem no histórico.
 - **Verificado anteriormente.** Os [registros da segunda rodada](evolucao-segunda-rodada-2026-12-03.md) incluem 29 testes Node, cenários SQL com as 14 migrações, testes simulados da Edge Function e revisão visual. A [revisão da V4](revisao-v4.md) preserva as inspeções dos projetos anteriores. Esses testes não comprovam o funcionamento na infraestrutura nova.
-- **Hospedagem preparada.** O projeto `inovart-v4` foi criado num espaço Hobby da Vercel para a implantação independente.
-- **Pendente no ambiente remoto.** A listagem inicial da CLI não incluiu o novo Supabase na conta autenticada. As migrações, a configuração de Auth, Storage, Edge Function e Cron, a publicação e a validação integrada aguardam acesso ao projeto.
+- **Hospedagem verificada.** O projeto `inovart-v4` foi criado num espaço Hobby da Vercel e vinculado ao novo repositório. O commit `74d6ae5ff2b49b17832d5713e03050dd50318252` compilou com Next.js e Node 24 na [prévia protegida](https://inovart-v4-eike4yik9-malucos2.vercel.app). A primeira construção foi cancelada ao ser direcionada à produção pela Vercel. A produção segue sem publicação funcional.
+- **Produção publicada.** A Vercel promoveu o build do commit `74d6ae5ff2b49b17832d5713e03050dd50318252` no deployment `dpl_BLBydG84Lvvs8EkWYMB5UD1GXJUw`. [Site da V4](https://inovart-v4.vercel.app)
+- **Backend ativado.** A consulta inicial encontrou a base vazia. As 14 migrações foram aplicadas diretamente na referência exclusiva. A verificação posterior encontrou 135 termos da taxonomia, `public-media` público, `submission-media` e `artist-review-media` privados e o Cron ativo. A Edge Function `inovart-api` respondeu HTTP 200 nas verificações de saúde e limpeza. A configuração da Vercel mantém o token do proxy sensível e restrito à produção. Nenhum dado dos ambientes anteriores foi importado.
+- **Autenticação configurada.** O Auth está com cadastro por e-mail, confirmação obrigatória, URL pública e callbacks `/conta/confirmar` e `/auth/callback`. O plano gratuito recusou os templates personalizados enquanto o SMTP estiver no provedor padrão. A conta administrativa real depende de habilitar Google e confirmar a identidade nesse projeto. As credenciais de serviços externos são configuradas diretamente nos painéis. [SMTP personalizado](https://supabase.com/docs/guides/auth/auth-smtp) · [Google OAuth](https://supabase.com/docs/guides/auth/social-login/auth-google)
+
+## Evidências da primeira prévia hospedada
+
+Em 3 de dezembro de 2026, as rotas `/`, `/conta`, `/contato` e `/diretrizes` responderam com HTTP 200 na prévia. O arquivo `aquarela.glb` foi servido com assinatura GLB válida. Em desktop (1440 × 920) e mobile (390 × 844), o carrossel passou do primeiro ao segundo objeto, renderizou o modelo e manteve a largura da página no espaço visível. As capturas ficaram em `outputs/inovart-v4-vercel-desktop.png` e `outputs/inovart-v4-vercel-mobile.png`. A credencial temporária de teste foi revogada. Essas verificações cobrem a interface hospedada. As operações de conta, curadoria, acervo, Storage e caixa de mensagens dependem da integração com o Supabase exclusivo.
+
+## Validação integrada em produção
+
+Em 3 de dezembro de 2026, o site público e o Supabase exclusivo foram testados com contas e dados fictícios. Os links de confirmação e recuperação foram gerados pela API administrativa e consumidos no Auth. Isso comprovou confirmação, login, recuperação e troca de senha. A entrega por SMTP e o login Google da conta administrativa real ficaram pendentes.
+
+- O fluxo de perfil aceitou duas áreas, bloqueou o envio de obras enquanto a conta aguardava análise, permitiu a aprovação editorial e negou a mesma ação à conta de artista.
+- Na curadoria de obras, a falta de declaração bloqueou o envio, e a falta de revisão de autoria bloqueou a aprovação editorial. Imagens privadas ficaram isoladas. A imagem publicada foi promovida e servida pelo bucket público.
+- A busca recuperou a obra por termo acentuado e categoria. A edição aguardou nova curadoria enquanto o preço e a disponibilidade mudaram imediatamente. A exclusão retirou a obra do acervo.
+- O contato retornou HTTP 201 no domínio público. A caixa editorial recebeu a mensagem e registrou os estados lida, respondida e arquivada, com acesso negado à outra conta.
+- As quatro páginas e o modelo GLB retornaram HTTP 200 no domínio público. As duas larguras de tela renderizaram o carrossel e avançaram para o segundo objeto. As capturas de produção ficaram em `outputs/inovart-v4-vercel-producao-desktop.png` e `outputs/inovart-v4-vercel-producao-mobile.png`.
+- A consulta após a limpeza encontrou zero contas, perfis, obras ou mensagens do ensaio e zero objetos nos três buckets. O Cron executou com sucesso e o trabalhador respondeu HTTP 200.
 
 ## Execução e inspeção local
 

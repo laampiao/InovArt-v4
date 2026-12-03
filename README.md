@@ -1,7 +1,7 @@
 # InovArt V4
 
 O InovArt divulga, preserva e valoriza a produção artística humana. O projeto extensionista nasceu em Varginha e recebe propostas de artistas de diferentes localidades, áreas e práticas.
-A versão original está em https://inovart-phi.vercel.app/. Este repositório preserva a V4 como versão independente.
+A [InovArt V4](https://inovart-v4.vercel.app) tem infraestrutura independente. A [versão original](https://inovart-phi.vercel.app/) continua em sua hospedagem histórica.
 
 ## Desenvolvimento
 
