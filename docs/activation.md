@@ -1,4 +1,6 @@
-# Estado da integração InovArt
+# Estado histórico da integração InovArt
+
+Este registro descreve a ativação anterior em `test-artesao`. A V4 utiliza infraestrutura exclusiva com o projeto `sswhmhvqkwozjvrfhgum`. [Guia da V4](ativacao-remota-segunda-rodada.md)
 
 O backend foi ativado em 11 de setembro de 2026 exclusivamente no projeto Supabase **test-artesao** (`fpjxixijldymlkajenck`). O projeto preexistente `web-artesao` permaneceu fora do escopo.
 

@@ -1,4 +1,4 @@
-project_id = "inovart-local"
+project_id = "inovart-v4"
 
 [api]
 enabled = true

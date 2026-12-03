@@ -13,6 +13,8 @@ Comandos de validação:
 - npx tsc --noEmit
 - npm run build
 
+A V4 usa o projeto Supabase exclusivo `sswhmhvqkwozjvrfhgum`. Para executar o frontend conectado, configure sua URL e sua chave publicável em `.env.local`. O [guia de ativação](docs/ativacao-remota-segunda-rodada.md) registra o estado da integração e as variáveis da hospedagem independente.
+
 O acervo público consulta Supabase. Conteúdo de demonstração aparece somente quando não há registros publicados e é identificado explicitamente. Erros de conexão não são tratados como acervo vazio.
 
 ## Rotas
@@ -36,4 +38,4 @@ Chaves privadas nunca usam `NEXT_PUBLIC_`. As variáveis de execução da V4 est
 - [Migrações do Supabase](supabase/migrations)
 - [Guia de ativação](docs/activation.md)
 
-A camada de autenticação do Sites controla quem pode abrir a hospedagem privada. O papel editorial do Supabase é uma autorização separada.
+A V4 publica o frontend Next.js em uma hospedagem independente. O acesso à área editorial exige uma sessão com papel autorizado no Supabase da V4.
