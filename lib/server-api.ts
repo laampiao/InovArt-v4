@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY } from "./supabase";
+import { SUPABASE_URL, SUPABASE_KEY, supabaseConfigured } from "./supabase";
 import { createLimitedBodyStream } from "./request-stream";
 import { createStreamingRequest } from "./streaming-request";
 
@@ -19,8 +19,8 @@ export async function forwardToBackend(request: Request, action: string) {
   const configuredOrigin = process.env.SITE_ORIGIN || new URL(request.url).origin;
   if (origin && origin !== configuredOrigin && origin !== new URL(request.url).origin)
     return Response.json({ error: "Origem não permitida." }, { status: 403 });
-  if (process.env.INOVART_BACKEND_READY !== "true" || !process.env.INOVART_PROXY_TOKEN)
-    return Response.json({ error: "O recebimento de envios está em preparação. Seus dados ainda não foram enviados. Tente novamente após a abertura do arquivo." }, { status: 503 });
+  if (!supabaseConfigured || process.env.INOVART_BACKEND_READY !== "true" || !process.env.INOVART_PROXY_TOKEN)
+    return Response.json({ error: "O serviço de recebimento está indisponível nesta hospedagem. Seus dados não foram enviados." }, { status: 503 });
   const bodyLimit = bodyLimits[action] || 64 * 1024;
   if (Number(request.headers.get("content-length") || 0) > bodyLimit)
     return Response.json({ error: action === "submission" ? "Os dados do formulário são maiores do que o permitido." : "A solicitação é maior do que o permitido." }, { status: 413 });
@@ -30,13 +30,14 @@ export async function forwardToBackend(request: Request, action: string) {
     "X-Inovart-Token": process.env.INOVART_PROXY_TOKEN,
     "X-Inovart-Client-Hash": await clientFingerprint(request, process.env.INOVART_PROXY_TOKEN),
   };
+  if (action === "submission") headers["X-InovArt-Intake"] = "artist-account";
   const auth = request.headers.get("authorization");
   if (auth) headers.Authorization = auth;
   const limited = createLimitedBodyStream(request.body, bodyLimit);
   const controller = new AbortController();
   const relayAbort = () => controller.abort(request.signal.reason);
   request.signal.addEventListener("abort", relayAbort, { once: true });
-  const timeout = setTimeout(() => controller.abort(new Error("backend timeout")), action === "submission" ? 60000 : 15000);
+  const timeout = setTimeout(() => controller.abort(new Error("backend timeout")), action === "submission" || action === "editorial" ? 60000 : 15000);
   try {
     const result = await fetch(createStreamingRequest(`${SUPABASE_URL}/functions/v1/inovart-api`, {
       method: "POST", headers, body: limited.body, signal: controller.signal,

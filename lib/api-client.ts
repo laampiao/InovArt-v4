@@ -6,7 +6,7 @@ export async function apiRequest<T extends ApiPayload = ApiPayload>(path: string
     method: "POST",
     headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },
     body: body instanceof FormData ? body : JSON.stringify(body),
-  });
+  }).catch(() => { throw new Error("Não foi possível conectar ao serviço. Seus campos foram preservados."); });
   const result = await response.json().catch(() => ({})) as T;
   if (!response.ok) throw new Error(result.error || "Não foi possível concluir. Tente novamente.");
   return result;

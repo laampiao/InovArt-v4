@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { ImageMagick, initializeImageMagick, MagickFormat } from "@imagemagick/magick-wasm";
 import {
-  contactSchema, submissionSchema, submissionFilesSchema, editorialSchema,
+  contactSchema, submissionSchema, finalizableSubmissionSchema, submissionFilesSchema, editorialSchema,
   identifyImage, assertImageDimensions, SUBMISSION_IMAGE_MAX_BYTES,
   SUBMISSION_IMAGE_MAX_PIXELS, SUBMISSION_IMAGE_OUTPUT_MAX_SIDE,
 } from "../_shared/validation.ts";
@@ -73,7 +73,13 @@ async function imageBytes(file:Blob,declaredType=file.type) {
     throw new ApiError("Não foi possível decodificar a imagem.",400);
   }
 }
-async function submitLegacy(request:Request) {
+async function validateCurrentClassification(proposal:z.infer<typeof submissionSchema>) {
+  const ids=[...new Set([...proposal.category_ids,...proposal.works.flatMap(work=>work.category_ids)])];
+  const result=await db.from("categories").select("id").in("id",ids).neq("kind","legacy");
+  if(result.error)throw new ApiError("Não foi possível consultar a classificação.",503);
+  if(result.data.length!==ids.length)throw new ApiError("Uma classificação escolhida não está mais disponível.",400);
+}
+async function submitMultipart(request:Request) {
   if(Number(request.headers.get("content-length")||0)>36*1024*1024)return reply({error:"Envio muito grande."},413);
   const form=await request.formData();
   if(form.get("website"))return reply({error:"Envio recusado."},400);
@@ -84,8 +90,7 @@ async function submitLegacy(request:Request) {
   const existing=await db.from("artisan_submissions").select("id").eq("id",id).maybeSingle();
   if(existing.data)return reply({received:true,id});
   if(existing.error)throw new ApiError("O recebimento está temporariamente indisponível.",503);
-  const craft=await db.from("categories").select("id,name").eq("id",parsed.craft_category_id).maybeSingle();
-  if(craft.error||!craft.data)throw new ApiError("Selecione um ofício disponível.",400);
+  await validateCurrentClassification(parsed);
   await rateLimit(request,parsed.email,"submission");
   const fieldPaths:Record<string,string>={};
   const uploaded:string[]=[];
@@ -99,7 +104,7 @@ async function submitLegacy(request:Request) {
       uploaded.push(path);fieldPaths[field]=path;
     }
     const works=parsed.works.map((w,i)=>({...w,position:i,image_paths:[fieldPaths[`work_${i}_0`],fieldPaths[`work_${i}_1`]].filter(Boolean)}));
-    const{error}=await db.rpc("save_submission",{p_id:id,p_data:{...parsed,craft:craft.data.name},p_portrait:fieldPaths.portrait||null,p_works:works});
+    const{error}=await db.rpc("save_submission",{p_id:id,p_data:parsed,p_portrait:fieldPaths.portrait||null,p_works:works});
     if(error)throw new ApiError("Não foi possível salvar a proposta. Tente novamente.",503);
     return reply({received:true,id},201);
   }catch(error){
@@ -138,32 +143,38 @@ async function validSessionToken(token:string|undefined,expectedHash:string){
   return constantTimeEqual(await digest(token),expectedHash);
 }
 const parseStoredFiles=(value:unknown)=>storedSubmissionFilesSchema.parse(value);
-async function removeUploadSession(session:UploadSession){
-  let files:StoredSubmissionFile[];
-  try{files=parseStoredFiles(session.files);}catch{return false;}
-  const existing=await db.from("artisan_submissions").select("id").eq("id",session.id).maybeSingle();
-  if(existing.error)return false;
-  const paths=files.map(file=>file.path);
-  if(!existing.data)paths.push(...files.map(file=>finalPath(session.id,file.field)));
-  if(paths.length){
-    const removal=await db.storage.from("submission-media").remove([...new Set(paths)]);
-    if(removal.error)return false;
+type ExpiredUploadSession = { id: string; files: unknown; cleanup_claimed_at: string };
+
+async function removeUploadSession(session: ExpiredUploadSession) {
+  let files: StoredSubmissionFile[];
+  try { files = parseStoredFiles(session.files); } catch { return false; }
+  const existing = await db.from("artisan_submissions").select("id").eq("id", session.id).maybeSingle();
+  if (existing.error) return false;
+  const paths = files.map(file => file.path);
+  if (!existing.data) paths.push(...files.map(file => finalPath(session.id, file.field)));
+  if (paths.length) {
+    const removal = await db.storage.from("submission-media").remove([...new Set(paths)]);
+    if (removal.error) return false;
   }
-  const deleted=await db.from("submission_upload_sessions").delete().eq("id",session.id);
+  const deleted = await db.from("submission_upload_sessions").delete()
+    .eq("id", session.id).eq("cleanup_claimed_at", session.cleanup_claimed_at);
   return !deleted.error;
 }
-async function cleanupExpiredUploadSessions(){
-  const expired=await db.from("submission_upload_sessions")
-    .select("id,data,files,session_token_hash,state,expires_at,updated_at")
-    .lt("expires_at",new Date().toISOString()).limit(20);
-  if(expired.error){
-    console.error("inovart-api",crypto.randomUUID(),"upload_session_cleanup_query_failed");
-    return;
+
+async function cleanupExpiredUploadSessions(limit = 20) {
+  const expired = await db.rpc("claim_expired_submission_uploads", { p_limit: limit });
+  if (expired.error) {
+    console.error("inovart-api", crypto.randomUUID(), "upload_session_cleanup_query_failed");
+    return false;
   }
-  for(const session of (expired.data||[]) as UploadSession[]){
-    if(!await removeUploadSession(session))
-      console.error("inovart-api",crypto.randomUUID(),"upload_session_cleanup_failed");
+  let completed = true;
+  for (const session of (expired.data || []) as ExpiredUploadSession[]) {
+    if (!await removeUploadSession(session)) {
+      completed = false;
+      console.error("inovart-api", crypto.randomUUID(), "upload_session_cleanup_failed");
+    }
   }
+  return completed;
 }
 async function prepareSubmission(request:Request,body:unknown){
   const payload=z.object({
@@ -184,8 +195,7 @@ async function prepareSubmission(request:Request,body:unknown){
   const existing=await db.from("artisan_submissions").select("id").eq("id",id).maybeSingle();
   if(existing.data)return reply({received:true,id});
   if(existing.error)throw new ApiError("O recebimento está temporariamente indisponível.",503);
-  const craft=await db.from("categories").select("id").eq("id",payload.data.craft_category_id).maybeSingle();
-  if(craft.error||!craft.data)throw new ApiError("Selecione um ofício disponível.",400);
+  await validateCurrentClassification(payload.data);
 
   const found=await db.from("submission_upload_sessions")
     .select("id,data,files,session_token_hash,state,expires_at,updated_at")
@@ -196,6 +206,9 @@ async function prepareSubmission(request:Request,body:unknown){
     const session=found.data as UploadSession;
     if(!await validSessionToken(sessionToken,session.session_token_hash))
       throw new ApiError("Esta tentativa de envio expirou. Recarregue a página e tente novamente.",409);
+    const leaseTime = new Date().toISOString();
+    if (Date.parse(session.expires_at) <= Date.parse(leaseTime))
+      throw new ApiError("Esta tentativa de envio expirou. Envie o formulário novamente.", 410);
     const processingFor=Date.now()-new Date(session.updated_at).getTime();
     if(session.state==="processing"&&processingFor<2*60*1000)
       throw new ApiError("O envio ainda está sendo finalizado.",409);
@@ -206,14 +219,27 @@ async function prepareSubmission(request:Request,body:unknown){
       ...oldFiles.filter(file=>!currentPaths.has(file.path)).map(file=>file.path),
       ...oldFiles.filter(file=>!currentFields.has(file.field)).map(file=>finalPath(id,file.field)),
     ];
-    if(stale.length){
-      const removal=await db.storage.from("submission-media").remove([...new Set(stale)]);
-      if(removal.error)throw new ApiError("Não foi possível atualizar as imagens desta tentativa.",503);
+    const lease = await db.from("submission_upload_sessions")
+      .update({ state: "processing", expires_at: sessionExpiry(), updated_at: leaseTime })
+      .eq("id", id).eq("state", session.state).eq("updated_at", session.updated_at).gt("expires_at", leaseTime)
+      .select("id").maybeSingle();
+    if (lease.error) throw new ApiError("O recebimento está temporariamente indisponível.", 503);
+    if (!lease.data) throw new ApiError("O envio ainda está sendo atualizado.", 409);
+    try {
+      if (stale.length) {
+        const removal = await db.storage.from("submission-media").remove([...new Set(stale)]);
+        if (removal.error) throw new ApiError("Não foi possível atualizar as imagens desta tentativa.", 503);
+      }
+      const updated = await db.from("submission_upload_sessions").update({
+        data: payload.data, files, state: "prepared", expires_at: sessionExpiry(), updated_at: new Date().toISOString(),
+      }).eq("id", id).eq("updated_at", leaseTime).select("id").maybeSingle();
+      if (updated.error) throw new ApiError("O recebimento está temporariamente indisponível.", 503);
+      if (!updated.data) throw new ApiError("O envio ainda está sendo atualizado.", 409);
+    } catch (error) {
+      await db.from("submission_upload_sessions").update({ state: "prepared" })
+        .eq("id", id).eq("updated_at", leaseTime);
+      throw error;
     }
-    const updated=await db.from("submission_upload_sessions").update({
-      data:payload.data,files,state:"prepared",expires_at:sessionExpiry(),updated_at:new Date().toISOString(),
-    }).eq("id",id);
-    if(updated.error)throw new ApiError("O recebimento está temporariamente indisponível.",503);
   }else{
     await rateLimit(request,payload.data.email,"submission");
     sessionToken=newSessionToken();
@@ -247,10 +273,8 @@ async function finalizeSubmission(body:unknown){
   if(found.error)throw new ApiError("O recebimento está temporariamente indisponível.",503);
   if(!found.data)throw new ApiError("Esta tentativa de envio expirou. Envie o formulário novamente.",410);
   const session=found.data as UploadSession;
-  if(new Date(session.expires_at).getTime()<=Date.now()){
-    await removeUploadSession(session);
-    throw new ApiError("Esta tentativa de envio expirou. Envie o formulário novamente.",410);
-  }
+  if (new Date(session.expires_at).getTime() <= Date.now())
+    throw new ApiError("Esta tentativa de envio expirou. Envie o formulário novamente.", 410);
   if(!await validSessionToken(payload.session_token,session.session_token_hash))
     throw new ApiError("Acesso não autorizado.",401);
   const now=new Date().toISOString();
@@ -259,23 +283,23 @@ async function finalizeSubmission(body:unknown){
   if(session.state==="prepared"){
     claim=await db.from("submission_upload_sessions")
       .update({state:"processing",updated_at:now,expires_at:sessionExpiry()})
-      .eq("id",id).eq("state","prepared")
+      .eq("id",id).eq("state","prepared").eq("updated_at",session.updated_at).gt("expires_at",now)
       .select("id,data,files,session_token_hash,state,expires_at,updated_at").maybeSingle();
   }else{
     claim=await db.from("submission_upload_sessions")
       .update({updated_at:now,expires_at:sessionExpiry()})
-      .eq("id",id).eq("state","processing").lt("updated_at",cutoff)
+      .eq("id",id).eq("state","processing").lt("updated_at",cutoff).gt("expires_at",now)
       .select("id,data,files,session_token_hash,state,expires_at,updated_at").maybeSingle();
   }
   if(claim.error)throw new ApiError("O recebimento está temporariamente indisponível.",503);
   if(!claim.data)throw new ApiError("O envio ainda está sendo finalizado.",409);
   const claimed=claim.data as UploadSession;
-  const parsed=submissionSchema.parse(claimed.data);
-  const files=parseStoredFiles(claimed.files);
   const fieldPaths:Record<string,string>={};
   const uploaded:string[]=[];
   let saved=false;
   try{
+    const parsed=finalizableSubmissionSchema.parse(claimed.data);
+    const files=parseStoredFiles(claimed.files);
     for(const file of files){
       const download=await db.storage.from("submission-media").download(file.path);
       if(download.error||!download.data)
@@ -301,14 +325,12 @@ async function finalizeSubmission(body:unknown){
     const removal=incoming.length
       ?await db.storage.from("submission-media").remove(incoming)
       :{error:null};
-    if(removal.error){
-      await db.from("submission_upload_sessions").update({
-        state:"prepared",expires_at:new Date(Date.now()-1000).toISOString(),updated_at:new Date().toISOString(),
-      }).eq("id",id);
-      console.error("inovart-api",crypto.randomUUID(),"completed_upload_cleanup_pending");
-    }else{
-      await db.from("submission_upload_sessions").delete().eq("id",id);
-    }
+    // A signed upload URL can still be used until it expires. Keep only paths
+    // for a second removal after expiry, preserving the submitted final media.
+    const retained = await db.from("submission_upload_sessions").update({ data: {} })
+      .eq("id", id).eq("updated_at", claimed.updated_at);
+    if (removal.error || retained.error)
+      console.error("inovart-api", crypto.randomUUID(), "completed_upload_cleanup_pending");
     return reply({received:true,id},201);
   }catch(error){
     if(!saved){
@@ -323,11 +345,17 @@ async function finalizeSubmission(body:unknown){
 async function submit(request:Request){
   if(Number(request.headers.get("content-length")||0)>128*1024)
     return reply({error:"Os dados do formulário são maiores do que o permitido."},413);
-  if((request.headers.get("content-type")||"").includes("multipart/form-data"))
-    return submitLegacy(request);
-  await cleanupExpiredUploadSessions();
+  const restricted = request.headers.get("x-inovart-intake") === "artist-account";
+  if((request.headers.get("content-type")||"").includes("multipart/form-data")){
+    if(restricted) return reply({error:"Entre na conta de artista para iniciar uma proposta."},410);
+    return submitMultipart(request);
+  }
+  await cleanupExpiredUploadSessions(2);
   const body=await request.json();
-  if((body as {phase?:unknown})?.phase==="prepare")return prepareSubmission(request,body);
+  if((body as {phase?:unknown})?.phase==="prepare"){
+    if(restricted) return reply({error:"Entre na conta de artista para iniciar uma proposta."},410);
+    return prepareSubmission(request,body);
+  }
   if((body as {phase?:unknown})?.phase==="finalize")return finalizeSubmission(body);
   throw new ApiError("Etapa de envio inválida.",400);
 }
@@ -359,17 +387,103 @@ async function retryPendingMediaCleanup(){
   }
   return true;
 }
+async function promoteArtistImage(path: string, target: string) {
+  const incoming = await db.storage.from("artist-review-media").download(path);
+  if (incoming.error || !incoming.data) throw new ApiError("A imagem privada não está disponível.", 400);
+  const bytes = await imageBytes(incoming.data, "");
+  const bucket = db.storage.from("public-media");
+  const uploaded = await bucket.upload(target, bytes, { contentType: "image/webp", upsert: false });
+  if (uploaded.error) throw new ApiError("Não foi possível preparar a galeria para publicação.", 503);
+  return bucket.getPublicUrl(target).data.publicUrl;
+}
+
+const reviewNote = z.string().trim().max(3000).default("");
+const artistActions = ["artist_approve", "artist_review", "work_review", "work_publish"];
+
+async function artistEditorial(body: Record<string, unknown>, actor: string, role: string) {
+  const id = z.string().uuid().parse(body.id);
+  const note = reviewNote.parse(body.notes);
+  const candidates: string[] = [];
+  const accountAction = body.action === "artist_approve" || body.action === "artist_review";
+  const caller = db;
+  try {
+    if (accountAction) {
+      const decision = body.action === "artist_approve" ? "approved" : z.enum(["changes_requested", "rejected", "suspended"]).parse(body.decision);
+      const legacy = z.string().uuid().nullable().parse(body.legacy_id ?? null);
+      if ((legacy || decision === "suspended") && role !== "admin") throw new ApiError("Acesso administrativo necessário.", 403);
+      const { data: row, error } = await caller.from("artist_applications")
+        .select("status,profile,profile_review_status,pending_profile,updated_at").eq("user_id", id).single();
+      if (error || !row) throw new ApiError("Solicitação não encontrada.", 404);
+      const submittedAt = z.string().datetime({ offset: true }).parse(body.updated_at);
+      if (row.updated_at !== submittedAt) throw new ApiError("A solicitação mudou. Reabra a avaliação.", 409);
+      const portrait = row.status === "approved"
+        ? row.profile_review_status === "pending" && row.pending_profile?.portrait_path !== row.profile?.portrait_path ? row.pending_profile?.portrait_path : null
+        : row.status === "pending" ? row.profile?.portrait_path : null;
+      let portraitUrl = null;
+      if (decision === "approved" && !legacy && typeof portrait === "string" && portrait.startsWith(id + "/")) {
+        const target = `artist-portraits/${crypto.randomUUID()}.webp`;
+        candidates.push(target);
+        portraitUrl = await promoteArtistImage(portrait, target);
+      }
+      const result = await caller.rpc("editorial_review_artist", {
+        p_user_id: id, p_decision: decision, p_note: note, p_actor_id: actor, p_legacy_artist_id: legacy,
+        p_identity_verified: body.identity_verified === true, p_portrait_url: portraitUrl, p_expected_updated_at: row.updated_at,
+      });
+      if (result.error) throw new ApiError(["22023", "42501"].includes(result.error.code) ? result.error.message : "Não foi possível concluir a avaliação do perfil.", result.error.code === "42501" ? 403 : 400);
+      return reply({ id: result.data, status: decision, cleanup_pending: !(await retryPendingMediaCleanup()) });
+    }
+    const decision = body.action === "work_publish" ? "published" : z.enum(["approved", "changes_requested", "rejected", "archived"]).parse(body.decision);
+    let media: { url: string }[] | null = null;
+    if (decision === "approved" && body.authorship_reviewed !== true)
+      throw new ApiError("Confirme a revisão de autoria e dos direitos da obra.", 400);
+    if (decision === "published") {
+      const result = await caller.from("artist_work_revisions").select("status,content").eq("id", id).single();
+      if (result.error || result.data?.status !== "approved") throw new ApiError("Aprove a revisão antes de publicar.", 409);
+      const paths = z.array(z.string().regex(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/)).max(5)
+        .parse(result.data.content?.image_paths ?? []);
+      const version = crypto.randomUUID();
+      media = [];
+      for (const [index, path] of paths.entries()) {
+        const target = `artist-works/${version}/image-${index}.webp`;
+        candidates.push(target);
+        media.push({ url: await promoteArtistImage(path, target) });
+      }
+    }
+    const result = await caller.rpc("editorial_review_work", { p_id: id, p_decision: decision, p_note: note, p_actor_id: actor, p_media: media });
+    if (result.error) throw new ApiError(["22023", "42501"].includes(result.error.code) ? result.error.message : "Não foi possível concluir a avaliação da obra.", result.error.code === "42501" ? 403 : 400);
+    return reply({ id: result.data, status: decision, cleanup_pending: !(await retryPendingMediaCleanup()) });
+  } catch (error) {
+    if (candidates.length) {
+      // The cleanup queue verifies database references even if the RPC response was lost.
+      const queued = await db.rpc("enqueue_media_cleanup", {
+        p_paths: candidates,
+        p_source_table: accountAction ? "artisans" : "works", p_source_id: id,
+      });
+      if (queued.error) console.error("inovart-api", "artist_media_cleanup_enqueue_failed");
+      else await retryPendingMediaCleanup();
+    }
+    throw error;
+  }
+}
+
 async function editorial(request:Request) {
   const token=(request.headers.get("authorization")||"").replace(/^Bearer /,"");
   const{data:{user},error:authError}=await db.auth.getUser(token);
-  if(authError||!user||user.app_metadata?.role!=="admin")return reply({error:"Acesso editorial necessário."},403);
+  const role = user?.app_metadata?.role;
+  if (authError || !user || !user.email_confirmed_at || (role !== "admin" && role !== "editor"))
+    return reply({ error: "Acesso editorial necessário." }, 403);
+  const body = await request.json();
+  if (artistActions.includes(body.action)) return artistEditorial(body, user.id, role);
+  if (role !== "admin") return reply({ error: "Acesso administrativo necessário." }, 403);
   const caller=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:`Bearer ${token}`}}});
-  const body=await request.json();
   const id=body.id?z.string().uuid().parse(body.id):undefined;
   if(body.action==="review"){
     const status=z.enum(["under_review","approved","rejected"]).parse(body.status);
     const notes=z.string().max(3000).parse(body.notes||"");
+    if(status==="approved"&&body.authorship_reviewed!==true)
+      throw new ApiError("Confirme a revisão de autoria e dos direitos das obras.",400);
     const{data,error}=await caller.rpc("review_submission",{p_id:id,p_status:status,p_notes:notes});
+    if(error?.code==="22023")throw new ApiError(error.message,400);
     if(error)throw new Error("Não foi possível salvar a decisão editorial.");
     return reply({artisan_id:data,status});
   }
@@ -381,18 +495,17 @@ async function editorial(request:Request) {
   }
   if(body.action==="delete_category"){
     const{data,error}=await caller.rpc("delete_editorial_category",{p_id:id});
+    if(error?.code==="23503")throw new ApiError("A categoria tem subdivisões ou está vinculada a propostas.",409);
     if(error)throw new Error("Não foi possível excluir a categoria.");
     return reply({id:data});
   }
   if(body.action==="message_status"){
-    const status=z.enum(["new","read","resolved"]).parse(body.status);
+    const status=z.enum(["new","read","resolved","replied","archived"]).parse(body.status);
     const{data,error}=await caller.from("contact_messages").update({status}).eq("id",id).select("id").single();
     if(error)throw new Error("Mensagem não encontrada.");return reply({id:data.id,status});
   }
   if(body.action==="publish"||body.action==="archive"){
     const table=z.enum(["artisans","works"]).parse(body.table);
-    const{data:record,error}=await caller.from(table).select("*").eq("id",id).single();
-    if(error||!record)throw new Error("Registro não encontrado.");
     if(body.action==="archive"){
       const result=await caller.rpc("archive_editorial_record",{p_table:table,p_id:id});
       if(result.error)throw new ApiError("Não foi possível arquivar.",503);
@@ -403,15 +516,26 @@ async function editorial(request:Request) {
     const createdPaths:string[]=[];
     const media:Record<string,unknown>={};
     try{
-      if(table==="artisans"&&record.source_submission_id){
-        const source=await db.from("artisan_submissions").select("portrait_path,status").eq("id",record.source_submission_id).single();
-        if(source.error||source.data.status!=="approved")throw new ApiError("A proposta precisa estar aprovada.",400);
-        if(source.data.portrait_path){
-          const uploaded=await promote(source.data.portrait_path,`artisans/${id}/${version}/portrait.webp`);
-          createdPaths.push(uploaded.path);media.portrait_url=uploaded.url;
+      if (table === "artisans") {
+        const { data: record, error } = await db.from("artisans").select("source_submission_id").eq("id", id).single();
+        if (error || !record) throw new ApiError("Registro não encontrado.", 404);
+        if (record.source_submission_id) {
+          const source = await db.from("artisan_submissions")
+            .select("portrait_path,status").eq("id", record.source_submission_id).single();
+          if (source.error || source.data.status !== "approved")
+            throw new ApiError("A proposta precisa estar aprovada.", 400);
+          if (source.data.portrait_path) {
+            const uploaded = await promote(source.data.portrait_path, `artisans/${id}/${version}/portrait.webp`);
+            createdPaths.push(uploaded.path);
+            media.portrait_url = uploaded.url;
+          }
         }
       }
       if(table==="works"){
+        const { data: record, error } = await db.from("works").select("artisan_id,source_work_id,title,authorship_review_required,authorship_reviewed_at").eq("id", id).single();
+        if (error || !record) throw new ApiError("Registro não encontrado.", 404);
+        if (record.authorship_review_required && !record.authorship_reviewed_at)
+          throw new ApiError("Revise a autoria nas informações da obra antes de publicar.", 400);
         const parent=await caller.from("artisans").select("status").eq("id",record.artisan_id).single();
         if(parent.data?.status!=="published")throw new ApiError("Publique primeiro o perfil do artesão.",400);
         if(record.source_work_id){
@@ -445,11 +569,43 @@ async function editorial(request:Request) {
   }
   return reply({error:"Ação não reconhecida."},400);
 }
+async function notifyContactInbox() {
+  const key = Deno.env.get("INOVART_CONTACT_RESEND_KEY");
+  const from = Deno.env.get("INOVART_CONTACT_NOTIFICATION_FROM");
+  const recipient = Deno.env.get("INOVART_CONTACT_NOTIFICATION_TO");
+  if (!key || !from || !recipient) return;
+  try {
+    const result = await fetch("https://api.resend.com/emails", {
+      method: "POST", signal: AbortSignal.timeout(3500),
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: [recipient], subject: "Nova mensagem no InovArt",
+        text: "Há uma nova mensagem na caixa de entrada privada do painel administrativo do InovArt." }),
+    });
+    if (!result.ok) console.error("inovart-api", "contact_notification_failed");
+  } catch {
+    console.error("inovart-api", "contact_notification_unavailable");
+  }
+}
+
 Deno.serve(async(request:Request)=>{
   if(request.method!=="POST")return reply({error:"Método não permitido."},405);
   try{
-    if(!await checkProxy(request))return reply({error:"Acesso não autorizado."},401);
     const action=request.headers.get("x-inovart-action");
+    if (action === "cleanup_expired_uploads") {
+      const token = request.headers.get("x-inovart-token");
+      const expected = Deno.env.get("INOVART_MAINTENANCE_TOKEN");
+      if (!token || token.length > 256 || !expected || expected.length < 32 ||
+          !constantTimeEqual(await digest(token), await digest(expected)))
+        return reply({ error: "Acesso não autorizado." }, 401);
+      const complete = await cleanupExpiredUploadSessions();
+      const stale = await db.rpc("list_unreferenced_artist_uploads");
+      const stalePaths = Array.isArray(stale.data) ? stale.data.filter((value): value is string => typeof value === "string") : [];
+      const removal = stalePaths.length ? await db.storage.from("artist-review-media").remove(stalePaths) : null;
+      const success = complete && !stale.error && !removal?.error;
+      if (!success) console.error("inovart-api", "upload_maintenance_pending");
+      return reply({ complete: success }, success ? 200 : 503);
+    }
+    if(!await checkProxy(request))return reply({error:"Acesso não autorizado."},401);
     if(action==="health"){
       await ensureMagick();
       const cleanupPending=!(await retryPendingMediaCleanup());
@@ -462,6 +618,7 @@ Deno.serve(async(request:Request)=>{
       const parsed=contactSchema.parse(data);await rateLimit(request,parsed.email,"contact");
       const{error}=await db.from("contact_messages").insert(parsed);
       if(error)throw new ApiError("Não foi possível salvar sua mensagem.",503);
+      await notifyContactInbox();
       return reply({received:true},201);
     }
     if(action==="editorial")return await editorial(request);

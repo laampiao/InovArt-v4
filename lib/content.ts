@@ -1,7 +1,7 @@
 export const demoArtisans = [
-  { slug: "atelie-do-barro", name: "Nome do artesão 01", craft: "Cerâmica de baixa temperatura", place: "Varginha · MG", code: "ARQ.01", category: "ceramica" },
-  { slug: "tramas-da-serra", name: "Nome da artesã 02", craft: "Fibras, bordado e memória", place: "Varginha · MG", code: "ARQ.02", category: "fibras" },
-  { slug: "oficina-madeira", name: "Nome do artesão 03", craft: "Entalhe e objetos de madeira", place: "Varginha · MG", code: "ARQ.03", category: "madeira" },
+  { slug: "atelie-do-barro", name: "Ateliê do Barro", craft: "Cerâmica de baixa temperatura", code: "ARQ.01", category: "ceramica" },
+  { slug: "tramas-da-serra", name: "Tramas da Serra", craft: "Fibras, bordado e memória", code: "ARQ.02", category: "fibras" },
+  { slug: "oficina-madeira", name: "Oficina Madeira", craft: "Entalhe e objetos de madeira", code: "ARQ.03", category: "madeira" },
 ];
 export const demoWorks = [
   { slug: "objeto-sem-titulo", title: "Objeto sem título 01", material: "Barro local · engobe", code: "OBJ.031", category: "ceramica" },

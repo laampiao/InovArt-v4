@@ -1,39 +1,72 @@
 "use client";
-import { useState, type FormEvent } from "react";
+
+import { useRef, useState, type FormEvent } from "react";
 import { contactSchema } from "@/lib/validation";
+import { collectFieldErrors } from "@/lib/form-feedback";
 import { apiRequest } from "@/lib/api-client";
-export function ContactForm() {
-  const [state, setState] = useState("");
+import { FieldError, FormMessage, errorProps, useFormFeedback } from "@/components/form-feedback";
+
+export function ContactForm({ defaultSubject = "" }: { defaultSubject?: string }) {
+  const feedback = useFormFeedback();
+  const formRef = useRef<HTMLFormElement>(null);
+  const lock = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [invalidField, setInvalidField] = useState("");
+  const { errors, showErrors, setFeedback } = feedback;
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (lock.current) return;
     const form = event.currentTarget;
-    const values = new FormData(form);
-    const parsed = contactSchema.safeParse(Object.fromEntries(values));
+    const input = new FormData(form);
+    const parsed = contactSchema.safeParse(Object.fromEntries(input));
     if (!parsed.success) {
-      const field = String(parsed.error.issues[0]?.path[0] || "message");
-      setInvalidField(field);
-      setState("Confira o campo indicado. A mensagem precisa ter entre 10 e 3.000 caracteres.");
-      requestAnimationFrame(() => (form.elements.namedItem(field) as HTMLElement | null)?.focus());
+      showErrors(form, collectFieldErrors(parsed.error.issues, (path) => String(path[0])));
       return;
     }
-    setBusy(true); setState("Enviando…");
+    lock.current = true;
+    setBusy(true);
+    feedback.resetErrors();
+    setFeedback({ kind: "progress", text: "Enviando a mensagem…" });
     try {
-      await apiRequest("/api/contact", { ...parsed.data, website: values.get("website") || "" });
-      form.reset(); setState("Mensagem recebida. Obrigado por conversar com o arquivo.");
-    } catch (error) { setState(error instanceof Error ? error.message : "Não foi possível enviar."); }
-    finally { setBusy(false); }
+      const result = await apiRequest<{ received?: boolean }>("/api/contact", { ...parsed.data, website: input.get("website") || "" });
+      if (result.received !== true) throw new Error("O serviço não confirmou o recebimento. Tente novamente.");
+      form.reset();
+      setFeedback({ kind: "success", text: "Mensagem recebida pela equipe do InovArt." });
+    } catch (error) {
+      setFeedback({ kind: "error", text: error instanceof Error ? error.message : "Não foi possível enviar a mensagem." });
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
   }
-  return <form className="window" onSubmit={submit} onInput={event => { if ((event.target as HTMLInputElement).name === invalidField) setInvalidField(""); }}>
-    <div className="window-bar">mensagem.txt</div>
-    <div className="form-grid form-padding">
-      <div className="field"><label htmlFor="contact-name">Nome *</label><input id="contact-name" name="name" minLength={2} maxLength={120} required autoComplete="name" aria-invalid={invalidField === "name" || undefined} aria-describedby={invalidField === "name" ? "contact-status" : undefined} /></div>
-      <div className="field"><label htmlFor="contact-email">E-mail *</label><input id="contact-email" name="email" type="email" maxLength={254} required autoComplete="email" aria-invalid={invalidField === "email" || undefined} aria-describedby={invalidField === "email" ? "contact-status" : undefined} /></div>
-      <div className="field full"><label htmlFor="contact-subject">Assunto *</label><input id="contact-subject" name="subject" minLength={2} maxLength={160} required aria-invalid={invalidField === "subject" || undefined} aria-describedby={invalidField === "subject" ? "contact-status" : undefined} /></div>
-      <div className="field full"><label htmlFor="contact-message">Mensagem *</label><textarea id="contact-message" name="message" minLength={10} maxLength={3000} required aria-invalid={invalidField === "message" || undefined} aria-describedby={invalidField === "message" ? "contact-status" : undefined} /></div>
+  return <form ref={formRef} id="formulario-contato" className="window" onSubmit={submit} noValidate onInput={event => feedback.clearField((event.target as HTMLInputElement).name)}>
+    <fieldset className="form-grid form-padding form-reset" disabled={busy}>
+      <legend>Enviar mensagem</legend>
+      <div className="field">
+        <label htmlFor="contact-name">Nome *</label>
+        <input id="contact-name" name="name" maxLength={120} required autoComplete="name" {...errorProps(errors, "name")} />
+        <FieldError errors={errors} name="name" />
+      </div>
+      <div className="field">
+        <label htmlFor="contact-email">E-mail *</label>
+        <input id="contact-email" name="email" type="email" maxLength={254} required autoComplete="email" {...errorProps(errors, "email")} />
+        <FieldError errors={errors} name="email" />
+      </div>
+      <div className="field full">
+        <label htmlFor="contact-subject">Assunto *</label>
+        <input id="contact-subject" name="subject" key={defaultSubject} defaultValue={defaultSubject} maxLength={160} required {...errorProps(errors, "subject")} />
+        <FieldError errors={errors} name="subject" />
+      </div>
+      <div className="field full">
+        <label htmlFor="contact-message">Mensagem *</label>
+        <textarea id="contact-message" name="message" maxLength={3000} required {...errorProps(errors, "message")} />
+        <FieldError errors={errors} name="message" />
+      </div>
       <div className="honeypot" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
-      <div className="full"><button className="button primary" disabled={busy}>{busy ? "Enviando…" : "Enviar mensagem →"}</button><p id="contact-status" className="status" role={invalidField ? "alert" : "status"}>{state}</p></div>
-    </div>
+      <div className="full">
+        <button className="button primary" disabled={busy}>{busy ? "Enviando…" : "Enviar mensagem"}</button>
+        <FormMessage {...feedback} />
+      </div>
+    </fieldset>
   </form>;
 }

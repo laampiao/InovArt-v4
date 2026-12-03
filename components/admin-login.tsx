@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { createClient } from "@/lib/supabase";
+import { createClient, supabaseConfigured, SUPABASE_CONFIGURATION_MESSAGE } from "@/lib/supabase";
 
 function GoogleMark() {
   return (
@@ -20,6 +20,10 @@ export function AdminLogin() {
 
   async function signIn() {
     if (busy) return;
+    if (!supabaseConfigured) {
+      setMessage(SUPABASE_CONFIGURATION_MESSAGE);
+      return;
+    }
     setBusy(true);
     setMessage("Abrindo a autenticação segura do Google…");
 

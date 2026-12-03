@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { Footer } from "@/components/footer";
 import { XpImageFrame } from "@/components/xp-image-frame";
 import { demoWorks } from "@/lib/content";
-import { loadWork, publicClient, safeMediaUrl } from "@/lib/archive";
+import { CATEGORY_SELECTION, loadWork, publicClient, safeMediaUrl } from "@/lib/archive";
+import { categoryLabel, type Category } from "@/lib/artistic-taxonomy";
 import { formatBrlFromCents } from "@/lib/currency";
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
@@ -16,13 +17,13 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
 
   const title = work?.title || demo!.title;
   const image = safeMediaUrl(work?.cover_url || null);
-  const media = work
-    ? (await publicClient()
-        .from("work_media")
-        .select("url,alt_text")
-        .eq("work_id", work.id)
-        .order("position")).data || []
-    : [];
+  const [mediaResult, taxonomyResult] = await Promise.all([
+    work ? publicClient().from("work_media").select("url,alt_text").eq("work_id", work.id).order("position") : null,
+    work ? publicClient().from("categories").select(CATEGORY_SELECTION) : null,
+  ]);
+  if (mediaResult?.error || taxonomyResult?.error) throw new Error("O arquivo está temporariamente indisponível.");
+  const media = mediaResult?.data ?? [];
+  const categoryMap = new Map(((taxonomyResult?.data ?? []) as Category[]).map((category) => [category.id, category]));
   const seenMedia = new Set(image ? [image] : []);
   const galleryMedia = media.flatMap((item) => {
     const url = safeMediaUrl(item.url);
@@ -33,10 +34,14 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   const materials = work?.materials.length
     ? work.materials
     : [demo?.material || "Material em coleta"];
-  const categories =
-    work?.work_categories
-      ?.map((item) => item.categories?.name)
-      .filter((category): category is string => Boolean(category)) || [];
+  const categories = work?.work_categories?.flatMap(({ categories }) =>
+    categories ? [categoryLabel(categories, categoryMap)] : []
+  ) ?? [];
+  const artisticDetails = [
+    { label: "Ferramentas", values: work?.tools ?? [] },
+    { label: "Estilos", values: work?.styles ?? [] },
+    { label: "Gêneros", values: work?.genres ?? [] },
+  ];
 
   return (
     <main id="conteudo">
@@ -107,7 +112,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
             </div>
 
             <article className="work-detail-copy">
-              <p className="eyebrow">Registro material / {work?.year || "em coleta"}</p>
+              {work?.year && <p className="eyebrow">Obra de {work.year}</p>}
               <h1>{title}</h1>
 
               <p className="work-detail-description">
@@ -116,6 +121,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
               </p>
 
               <dl className="work-detail-record">
+                {work?.availability && <div><dt>Disponibilidade</dt><dd>{{ available: "Disponível", unavailable: "Indisponível", sold: "Vendida" }[work.availability]}</dd></div>}
                 <div>
                   <dt>Materialidade</dt>
                   <dd>{materials.join(" · ")}</dd>
@@ -130,11 +136,17 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
                 </div>
                 <div>
                   <dt>Envio / retirada</dt>
-                  <dd>{work?.shipping_details || "A combinar com o artesão"}</dd>
+                  <dd>{work?.shipping_details || "A combinar com o artista"}</dd>
                 </div>
+                {artisticDetails.map(({ label, values }) => values.length > 0 &&
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{values.join(" · ")}</dd>
+                  </div>
+                )}
                 {categories.length > 0 && (
                   <div className="work-detail-record-wide">
-                    <dt>Território de fazer</dt>
+                    <dt>Classificação artística</dt>
                     <dd className="work-detail-chips">
                       {categories.map((category) => (
                         <span className="chip" key={category}>
@@ -152,7 +164,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
                 </Link>
               )}
 
-              <p className="mono work-detail-index">Objeto catalogado / InovArt Varginha — MG</p>
+              <Link className="text-link work-detail-index" href="/contato?assunto=autoria#formulario-contato">Comunicar problema de autoria</Link>
             </article>
           </div>
         </div>

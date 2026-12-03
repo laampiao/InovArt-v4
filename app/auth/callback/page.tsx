@@ -39,7 +39,8 @@ export default function CallbackPage() {
       const { data, error: userError } = await client.auth.getUser();
       if (!active) return;
 
-      if (userError || data.user?.app_metadata?.role !== "admin") {
+      const role = data.user?.app_metadata?.role;
+      if (userError || !data.user?.email_confirmed_at || (role !== "admin" && role !== "editor")) {
         await client.auth.signOut();
         if (!active) return;
         setState("denied");
@@ -47,7 +48,7 @@ export default function CallbackPage() {
         return;
       }
 
-      window.location.replace("/admin");
+      window.location.replace(role === "editor" ? "/admin/usuarios" : "/admin");
     }
 
     void authenticate();

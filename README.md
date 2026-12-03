@@ -1,7 +1,7 @@
-# InovArt
+# InovArt V4
 
-Arquivo cultural de artesãos e trabalhos de Varginha, baseado no guia visual fornecido. 
-Atualmente hospedado em https://inovart-phi.vercel.app/.
+O InovArt divulga, preserva e valoriza a produção artística humana. O projeto extensionista nasceu em Varginha e recebe propostas de artistas de diferentes localidades, áreas e práticas.
+A versão original está em https://inovart-phi.vercel.app/. Este repositório preserva a V4 como versão independente.
 
 ## Desenvolvimento
 
@@ -17,19 +17,22 @@ O acervo público consulta Supabase. Conteúdo de demonstração aparece somente
 
 ## Rotas
 
-Públicas: início, artesãos, perfil de artesão, trabalhos, detalhe de trabalho, sobre, contato e participação.
+Públicas: início, artistas, obras, detalhes de perfil e obra, sobre, contato, participação e diretrizes de publicação. Os endereços históricos `/artesaos` e `/trabalhos` continuam operando.
 
 Editorial: login com Google para contas previamente autorizadas, fila de propostas, revisão com imagens privadas, edição de perfis/trabalhos/categorias e mensagens.
 
 ## Estado da integração
 
-As seis migrações, a Edge Function e o proxy seguro do Site estão ativos no projeto isolado `test-artesao`. Os formulários públicos usam validação em duas camadas, limitação de abuso e armazenamento privado. Uma fila transacional com leases preserva a remoção pendente de mídias públicas, impede a exclusão de arquivos ainda referenciados e aplica novas tentativas com espera progressiva. Consulte o [estado da integração](docs/activation.md) para o passo deliberadamente manual de provisionamento da conta editorial.
+Os formulários públicos usam validação em duas camadas, limitação de abuso e armazenamento privado. A participação usa conta de artista por e-mail e senha com aprovação editorial de perfil. O Google OAuth atende à equipe editorial. As migrações de dezembro, condições de validação e pendências estão no [registro de implementação](docs/evolucao-2026-12-02.md). O [estado histórico da integração](docs/activation.md) registra o provisionamento inicial da área editorial.
 
-Chaves privadas nunca usam `NEXT_PUBLIC_`. Copie `.env.example` para `.env.local` somente ao configurar um ambiente local; o segredo hospedado é gerenciado pelo Sites.
+Chaves privadas nunca usam `NEXT_PUBLIC_`. As variáveis de execução da V4 estão no [guia de ativação remota](docs/ativacao-remota-segunda-rodada.md).
 
 ## Referências
 
-- [Arquitetura e pesquisa](docs/architecture-and-research.md)
+- [Segunda rodada de implementação](docs/evolucao-segunda-rodada-2026-12-03.md)
+- [Ativação e testes no Supabase remoto](docs/ativacao-remota-segunda-rodada.md)
+- [Diagnóstico inicial no commit 36c6b73](docs/diagnostico-2026-12-02.md)
+- [Arquitetura e pesquisa da versão inicial](docs/architecture-and-research.md)
 - [Migrações do Supabase](supabase/migrations)
 - [Guia de ativação](docs/activation.md)
 

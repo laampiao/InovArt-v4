@@ -1,22 +1,36 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
+
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
 import Link from "./safe-link";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { XpImageFrame } from "@/components/xp-image-frame";
-import { publicClient, safeMediaUrl, type Artisan, type Work } from "@/lib/archive";
+import { XpImageFrame } from "./xp-image-frame";
+import {
+  ARCHIVE_PAGE_SIZE, CATEGORY_SELECTION, archiveFailure, publicClient, safeMediaUrl, searchArchive,
+  type ArchiveItem, type ArchiveKind, type ArchiveResult,
+} from "@/lib/archive";
+import { categoryLabel, categoryPath, normalizeArchiveText, sortCategories, type Category } from "@/lib/artistic-taxonomy";
 import { categoryNames, demoArtisans, demoWorks } from "@/lib/content";
+import styles from "./live-archive.module.css";
 
-type Card = { slug: string; title: string; subtitle: string; place: string; image: string | null; categories: { slug: string; name: string }[] };
+const DEFAULT_SEARCH = { query: "", category: "", page: 0 };
 
-function ArchiveCard({ item, index, kind, headingLevel }: { item: Card; index: number; kind: "artisans" | "works"; headingLevel: 2 | 3 }) {
+function ArchiveCard({ item, index, kind, headingLevel }: {
+  item: ArchiveItem;
+  index: number;
+  kind: ArchiveKind;
+  headingLevel: 2 | 3;
+}) {
   const cardRef = useRef<HTMLAnchorElement>(null);
   const frameRef = useRef(0);
   const pointRef = useRef({ x: 0, y: 0 });
   const CardHeading = headingLevel === 2 ? "h2" : "h3";
+  const isArtist = kind === "artisans";
+  const image = safeMediaUrl(item.image);
+  const portrait = isArtist ? safeMediaUrl(item.portrait) : null;
 
   useEffect(() => () => window.cancelAnimationFrame(frameRef.current), []);
 
-  const handlePointerMove = (event: ReactPointerEvent<HTMLAnchorElement>) => {
+  function handlePointerMove(event: PointerEvent<HTMLAnchorElement>) {
     if (event.pointerType !== "mouse" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     pointRef.current = {
@@ -35,96 +49,217 @@ function ArchiveCard({ item, index, kind, headingLevel }: { item: Card; index: n
       }
       frameRef.current = 0;
     });
-  };
+  }
 
-  const resetTilt = () => {
+  function resetTilt() {
     window.cancelAnimationFrame(frameRef.current);
     frameRef.current = 0;
     cardRef.current?.style.setProperty("--card-rx", "0deg");
     cardRef.current?.style.setProperty("--card-ry", "0deg");
-  };
+  }
 
   return (
     <Link
       ref={cardRef}
-      className="card depth-card"
-      href={`/${kind === "artisans" ? "artesaos" : "trabalhos"}/${item.slug}`}
+      className={`card depth-card ${isArtist && !image ? styles.artistWithoutCover : ""}`}
+      href={`/${isArtist ? "artesaos" : "trabalhos"}/${item.slug}`}
       onPointerMove={handlePointerMove}
       onPointerLeave={resetTilt}
     >
-      {kind === "works" ? (
-        <XpImageFrame
-          className="xp-image-frame--card"
-          label={`objeto_${String(index + 1).padStart(2, "0")}.webp`}
-          status={`${item.title} • arquivo local`}
-        >
-          {item.image ? (
-            <div className="media-frame"><img src={item.image} alt={item.title} loading="lazy" decoding="async" /></div>
+      {(image || !isArtist) && (
+        <XpImageFrame className="xp-image-frame--card" label="Imagem da obra" status={item.imageTitle}>
+          {image ? (
+            <div className="media-frame">
+              <img src={image} alt={item.imageTitle} loading="lazy" decoding="async" />
+            </div>
           ) : (
             <div
               className="card-visual"
-              data-code={`OBJ.${String(index + 1).padStart(2, "0")}`}
-              style={{ background: index % 3 === 1 ? "#2347ff" : index % 3 === 2 ? "#55f58a" : "#eae6da", "--tilt": `${index % 2 ? 7 : -7}deg` } as CSSProperties}
+              aria-hidden="true"
+              style={{
+                background: ["var(--cream)", "var(--blue)", "var(--green)"][index % 3],
+                "--tilt": index % 2 ? "7deg" : "-7deg",
+              } as CSSProperties}
             />
           )}
         </XpImageFrame>
-      ) : item.image ? (
-        <div className="media-frame"><img src={item.image} alt={`Retrato de ${item.title}`} loading="lazy" decoding="async" /></div>
-      ) : (
-        <div
-          className="card-visual"
-          data-code={`ARQ.${String(index + 1).padStart(2, "0")}`}
-          style={{ background: index % 3 === 1 ? "#2347ff" : index % 3 === 2 ? "#55f58a" : "#eae6da", "--tilt": `${index % 2 ? 7 : -7}deg` } as CSSProperties}
-        />
       )}
-      <div className="card-copy"><span className="chip">{item.place}</span><CardHeading>{item.title}</CardHeading><p>{item.subtitle}</p><span className="card-arrow" aria-hidden="true">↗</span></div>
+      <div className={`card-copy ${styles.cardCopy}`}>
+        <div className={styles.identity}>
+          {portrait && <img src={portrait} alt="" className={styles.portrait} loading="lazy" decoding="async" />}
+          <div>
+            {item.byline && <span className="chip">{item.byline}</span>}
+            <CardHeading>{item.title}</CardHeading>
+            {item.subtitle && <p>{item.subtitle}</p>}
+          </div>
+        </div>
+        <span className="card-arrow" aria-hidden="true">↗</span>
+      </div>
     </Link>
   );
 }
 
-export function LiveArchive({ kind, featured = false }: { kind: "artisans" | "works"; featured?: boolean }) {
-  const [items, setItems] = useState<Card[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [category, setCategory] = useState("");
-  const [query, setQuery] = useState("");
+function demoItems(kind: ArchiveKind, query: string, filter: string, categories: readonly Category[]): ArchiveItem[] {
+  const examples = kind === "artisans"
+    ? demoArtisans.map((item) => ({ slug: item.slug, title: item.name, subtitle: item.craft, category: item.category }))
+    : demoWorks.map((item) => ({ slug: item.slug, title: item.title, subtitle: item.material, category: item.category }));
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const bySlug = new Map(categories.map((category) => [category.slug, category]));
+  const queryWords = normalizeArchiveText(query).split(" ").filter(Boolean);
+
+  return examples.flatMap(({ slug, title, subtitle, category }) => {
+    const categoryNode = bySlug.get(category);
+    const path = categoryNode ? categoryPath(categoryNode, byId) : [];
+    const terms = path.flatMap(({ name, aliases }) => [name, ...aliases]);
+    const text = normalizeArchiveText([title, subtitle, categoryNames[category], ...terms].join(" "));
+    if (filter && filter !== category && !path.some((entry) => entry.slug === filter)) return [];
+    if (!queryWords.every((word) => text.includes(word))) return [];
+    return [{ slug, title, subtitle, byline: null, portrait: null, image: null, imageTitle: title }];
+  });
+}
+
+export function LiveArchive({ kind, featured = false }: { kind: ArchiveKind; featured?: boolean }) {
+  const [searchText, setSearchText] = useState("");
+  const [search, setSearch] = useState(DEFAULT_SEARCH);
   const [attempt, setAttempt] = useState(0);
+  const [vocabulary, setVocabulary] = useState<{ attempt: number; list: Category[]; failure: string | null }>();
+  const [response, setResponse] = useState<{ key: string; result: ArchiveResult | null; failure?: string }>();
+  const limit = featured ? 3 : ARCHIVE_PAGE_SIZE;
+  const key = JSON.stringify([kind, search, limit, attempt]);
+
   useEffect(() => {
-    let active = true;
-    const client = publicClient();
-    const selection = kind === "artisans" ? "*,artisan_categories(categories(id,name,slug))" : "*,artisans(name,slug),work_categories(categories(id,name,slug))";
-    client.from(kind).select(selection).eq("status", "published").order("featured", { ascending: false }).order("published_at", { ascending: false }).limit(featured ? 3 : 100).then(({ data, error }) => {
-      if (!active) return;
-      if (error) { setError("Não foi possível consultar o arquivo. Tente novamente."); setLoading(false); return; }
-      setError("");
-      const mapped = kind === "artisans"
-        ? (data as unknown as Artisan[]).map(x => ({ slug: x.slug, title: x.name, subtitle: x.craft, place: x.region_withheld ? "Região não informada" : x.neighborhood || "Varginha · MG", image: safeMediaUrl(x.portrait_url), categories: x.artisan_categories?.flatMap(c => c.categories ? [{ slug: c.categories.slug, name: c.categories.name }] : []) || [] }))
-        : (data as unknown as Work[]).map(x => ({ slug: x.slug, title: x.title, subtitle: x.materials.join(" · "), place: x.artisans?.name || "Varginha · MG", image: safeMediaUrl(x.cover_url), categories: x.work_categories?.flatMap(c => c.categories ? [{ slug: c.categories.slug, name: c.categories.name }] : []) || [] }));
-      setItems(mapped); setLoading(false);
-    });
-    return () => { active = false; };
-  }, [kind, attempt, featured]);
-  const fallback = useMemo<Card[]>(() => kind === "artisans"
-    ? demoArtisans.map(x => ({ slug: x.slug, title: x.name, subtitle: x.craft, place: x.place, image: null, categories: [{ slug: x.category, name: categoryNames[x.category] || x.category }] }))
-    : demoWorks.map(x => ({ slug: x.slug, title: x.title, subtitle: x.material, place: "Estudo de composição", image: null, categories: [{ slug: x.category, name: categoryNames[x.category] || x.category }] })), [kind]);
-  const shown = useMemo(() => items.length ? items : fallback, [items, fallback]);
-  const availableCategories = useMemo(() => Array.from(new Map(shown.flatMap(item => item.categories).map(item => [item.slug, item.name])).entries()), [shown]);
-  const normalized = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const filtered = useMemo(() => shown.filter(x =>
-    (!category || x.categories.some(item => item.slug === category)) &&
-    `${x.title} ${x.subtitle} ${x.place}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(normalized)
-  ), [shown, category, normalized]);
-  if (error) return <div className="window form-padding"><p role="alert">{error}</p><button className="button" onClick={() => { setError(""); setLoading(true); setAttempt(attempt + 1); }}>Tentar novamente</button></div>;
-  if (loading) return <div className="archive-loading" role="status">Consultando o arquivo…</div>;
-  const cards = featured ? filtered.slice(0, 3) : filtered;
-  return <>
-    {!items.length && <p className="demo-note">Acervo em formação · exemplos de layout, sem pessoas reais cadastradas</p>}
-    {!featured && <div className="archive-controls">
-      <div className="field"><label htmlFor="archive-search">Buscar no arquivo</label><input id="archive-search" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Nome, técnica ou material" /></div>
-      <div className="field"><label htmlFor="archive-category">Técnica</label><select id="archive-category" value={category} onChange={e => setCategory(e.target.value)}><option value="">Todas as técnicas</option>{availableCategories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>
-      <p className="mono result-count" role="status">{filtered.length} {items.length ? "registros" : "exemplos"}</p>
-    </div>}
-    <div className="cards archive-cards">{cards.map((item, index) => <ArchiveCard item={item} index={index} kind={kind} headingLevel={featured ? 3 : 2} key={item.slug} />)}</div>
-    {!cards.length && <div className="window form-padding"><p>Nenhum registro encontrado para esta busca.</p><button className="button" onClick={() => { setQuery(""); setCategory(""); }}>Limpar filtros</button></div>}
-  </>;
+    if (featured) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const { data, error } = await publicClient().from("categories").select(CATEGORY_SELECTION)
+          .abortSignal(controller.signal);
+        if (!controller.signal.aborted) {
+          setVocabulary({ attempt, list: sortCategories((data ?? []) as Category[]), failure: error ? archiveFailure(error) : null });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setVocabulary({ attempt, list: [], failure: error instanceof Error ? error.message : "A classificação está indisponível." });
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt, featured]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void searchArchive({ kind, ...search, limit, signal: controller.signal }).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        const lastPage = Math.max(0, Math.ceil(result.total / limit) - 1);
+        if (search.page > lastPage) {
+          setSearch((current) => current === search ? { ...search, page: lastPage } : current);
+        } else {
+          setResponse({ key, result });
+        }
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setResponse({ key, result: null,
+          failure: error instanceof Error ? error.message : "Não foi possível consultar o acervo." });
+      },
+    );
+    return () => controller.abort();
+  }, [key, kind, search, limit]);
+
+  const categories = vocabulary?.list;
+  const categoryMap = useMemo(() => new Map(categories?.map((category) => [category.id, category])), [categories]);
+  const current = response?.key === key ? response : undefined;
+  const result = current?.result;
+  const isDemo = Boolean(result?.emptyCatalog);
+  const items = isDemo ? demoItems(kind, search.query, search.category, categories ?? []).slice(0, limit) : result?.items ?? [];
+  const total = isDemo ? items.length : result?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / limit));
+
+  function applySearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSearch({ query: searchText.trim(), category: search.category, page: 0 });
+  }
+
+  function clearSearch() {
+    setSearchText("");
+    setSearch(DEFAULT_SEARCH);
+  }
+
+  return (
+    <>
+      {!featured && (
+        <form className="archive-controls" role="search" aria-label={kind === "artisans" ? "Buscar artistas" : "Buscar obras"} onSubmit={applySearch}>
+          <div className="field">
+            <label htmlFor="archive-search">Buscar no acervo</label>
+            <div className="archive-query-row"><input id="archive-search" type="search" value={searchText} maxLength={120}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder={kind === "artisans" ? "Nome, área ou especialidade" : "Título, artista, técnica ou material"}
+            /><button type="submit" className="button primary">Buscar</button></div>
+          </div>
+          <div className="field">
+            <label htmlFor="archive-category">Classificação artística</label>
+            <select
+              id="archive-category"
+              value={search.category}
+              onChange={(event) => setSearch({ query: searchText.trim(), category: event.target.value, page: 0 })}
+              disabled={!categories?.length}
+            >
+              <option value="">Todas as classificações</option>
+              {categories?.filter(({ kind }) => kind !== "legacy").map((category) => (
+                <option value={category.slug} key={category.id}>{categoryLabel(category, categoryMap)}</option>
+              ))}
+              {categories?.some(({ kind }) => kind === "legacy") && <optgroup label="Classificações anteriores">
+                {categories.filter(({ kind }) => kind === "legacy").map((category) => (
+                  <option value={category.slug} key={category.id}>{category.name}</option>
+                ))}
+              </optgroup>}
+            </select>
+          </div>
+          <button type="button" className="button" onClick={clearSearch}>Limpar filtros</button>
+        </form>
+      )}
+
+      {!featured && vocabulary?.attempt === attempt && vocabulary.failure && (
+        <div role="alert">
+          <p>Classificações indisponíveis. {vocabulary.failure}</p>
+          <button type="button" className="button" onClick={() => setAttempt(attempt + 1)}>Recarregar filtros</button>
+        </div>
+      )}
+
+      {!current ? (
+        <div className="archive-loading" role="status">Consultando o acervo…</div>
+      ) : !result ? (
+        <div className="window form-padding">
+          <p role="alert">{current.failure}</p>
+          <button type="button" className="button" onClick={() => setAttempt(attempt + 1)}>Tentar novamente</button>
+        </div>
+      ) : (
+        <>
+          {isDemo && <p className="demo-note">Exemplos demonstrativos enquanto o acervo está em formação</p>}
+          {!featured && <p className="mono result-count" role="status">
+            {total} {isDemo ? (total === 1 ? "exemplo" : "exemplos") : (total === 1 ? "resultado" : "resultados")}
+          </p>}
+          <div className="cards archive-cards">
+            {items.map((item, index) => (
+              <ArchiveCard item={item} index={index} kind={kind} headingLevel={featured ? 3 : 2} key={item.slug} />
+            ))}
+          </div>
+          {!items.length && (
+            <div className="window form-padding">
+              <p>Nenhum resultado encontrado.</p>
+
+            </div>
+          )}
+          {!featured && pageCount > 1 && (
+            <nav aria-label="Paginação do acervo" className={styles.pagination}>
+              <button type="button" className="button" disabled={search.page === 0}
+                onClick={() => setSearch({ ...search, page: search.page - 1 })}>Anterior</button>
+              <span className="mono">Página {search.page + 1} de {pageCount}</span>
+              <button type="button" className="button" disabled={search.page + 1 === pageCount}
+                onClick={() => setSearch({ ...search, page: search.page + 1 })}>Próxima</button>
+            </nav>
+          )}
+        </>
+      )}
+    </>
+  );
 }

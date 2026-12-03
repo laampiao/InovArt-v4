@@ -54,11 +54,12 @@ const vp8l=(width,height)=>{
 
 const proposal = {
   name: "Pessoa de teste",
-  craft_category_id: "11111111-1111-4111-8111-111111111111",
+  category_ids: ["11111111-1111-4111-8111-111111111111"],
+  authorship_policy_version: "2026-12-03",
   bio: "Uma trajetória de teste com mais de quarenta caracteres para validação.",
   email: "test@example.com",
   consent: true,
-  works: [{ title: "Peça de teste", description: "Uma descrição de teste.", materials: ["Barro"], price_cents: 12550, shipping_details: "Retirada no ateliê" }],
+  works: [{ title: "Peça de teste", description: "Uma descrição de teste.", materials: ["Barro"], category_ids: ["11111111-1111-4111-8111-111111111111"], authorship: "human_original", price_cents: 12550, shipping_details: "Retirada no ateliê" }],
 };
 
 test("accepts a complete proposal and keeps public contacts private by default", () => {
@@ -78,9 +79,11 @@ test("strips attempts to set editorial status or administrative metadata", () =>
   const parsed = submissionSchema.parse({ ...proposal, status: "published", reviewed_by: "attacker", app_metadata: { role: "admin" } });
   assert.equal("status" in parsed, false); assert.equal("reviewed_by" in parsed, false); assert.equal("app_metadata" in parsed, false);
 });
-test("accepts explicit region privacy and commerce fields", () => {
-  const data = submissionSchema.parse({ ...proposal, neighborhood: "Centro", region_withheld: true });
-  assert.equal(data.region_withheld, true);
+test("keeps optional city and commerce fields while stripping historical location fields", () => {
+  const data = submissionSchema.parse({ ...proposal, city: "Olinda", neighborhood: "Centro", region_withheld: true });
+  assert.equal(data.city, "Olinda");
+  assert.equal("neighborhood" in data, false);
+  assert.equal("region_withheld" in data, false);
   assert.equal(data.works[0].price_cents, 12550);
   assert.equal(data.works[0].shipping_details, "Retirada no ateliê");
 });

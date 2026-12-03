@@ -16,15 +16,15 @@ export function Footer() {
       <div className="site-shell footer-shell">
         <div className="footer-grid">
           <div className="footer-intro">
-            <p className="eyebrow">Arquivo tecnoartesanal</p>
-            <p>Histórias, técnicas e matérias do fazer artesanal em Varginha.</p>
+            <p className="eyebrow">Acervo de arte</p>
+            <p>Obras, artistas e processos criativos em linguagens tradicionais e digitais.</p>
           </div>
 
           <nav aria-label="Arquivo no rodapé">
             <h2>Arquivo</h2>
             <ul className="footer-links">
-              <li><Link href="/artesaos">Artesãos</Link></li>
-              <li><Link href="/trabalhos">Trabalhos</Link></li>
+              <li><Link href="/trabalhos">Obras</Link></li>
+              <li><Link href="/artesaos">Artistas</Link></li>
               <li><Link href="/sobre">Sobre</Link></li>
             </ul>
           </nav>
@@ -33,15 +33,16 @@ export function Footer() {
             <h2>Participação</h2>
             <ul className="footer-links">
               <li><Link href="/participar">Enviar trabalho</Link></li>
+              <li><Link href="/diretrizes">Diretrizes editoriais</Link></li>
               <li><Link href="/contato">Contato</Link></li>
               <li><Link href="/admin/login">Área editorial</Link></li>
             </ul>
           </nav>
 
           <div className="footer-place">
-            <h2>Território</h2>
+            <h2>Origem do projeto</h2>
             <p>Varginha · Minas Gerais</p>
-            <span className="mono">21°33′S · 45°26′W</span>
+            <span className="mono">Projeto de extensão</span>
           </div>
         </div>
 

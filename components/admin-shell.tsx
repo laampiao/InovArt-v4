@@ -19,14 +19,17 @@ import { createClient } from "@/lib/supabase";
 type NavIcon = ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean }>;
 const nav: readonly [string, string, NavIcon][] = [
   ["/admin", "Visão geral", LayoutDashboard],
-  ["/admin/submissoes", "Solicitações", Inbox],
-  ["/admin/artesaos", "Artesãos", UserRound],
-  ["/admin/trabalhos", "Produtos", BriefcaseBusiness],
+  ["/admin/usuarios", "Usuários e artistas", UserRound],
+  ["/admin/publicacoes", "Publicações", BriefcaseBusiness],
+  ["/admin/submissoes", "Propostas anteriores", Inbox],
+  ["/admin/artesaos", "Perfis no acervo", UserRound],
+  ["/admin/trabalhos", "Obras no acervo", BriefcaseBusiness],
   ["/admin/categorias", "Categorias", Tags],
   ["/admin/mensagens", "Mensagens", MessageSquareText],
 ];
 
-export function AdminShell({ children }: { children: ReactNode }) {
+export function AdminShell({ children, editorOnly = false }: { children: ReactNode; editorOnly?: boolean }) {
+  const routes = editorOnly ? nav.filter(([href]) => href === "/admin/usuarios" || href === "/admin/publicacoes") : nav;
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const active = (href: string) =>
@@ -66,7 +69,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <p className="admin-sidebar-label">Gestão do catálogo</p>
         <nav className="admin-sidebar-nav">
-          {nav.map(([href, label, Icon]) => (
+          {routes.map(([href, label, Icon]) => (
             <Link
               key={href}
               href={href}
@@ -100,7 +103,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </button>
           <div>
             <p className="eyebrow">Arquivo tecnoartesanal / backoffice</p>
-            <p className="admin-route">{nav.find(([href]) => active(href))?.[1] || "Editorial"}</p>
+            <p className="admin-route">{routes.find(([href]) => active(href))?.[1] || "Editorial"}</p>
           </div>
           <button className="admin-top-logout" type="button" onClick={signOut}>
             <LogOut size={14} aria-hidden="true" /> Encerrar sessão

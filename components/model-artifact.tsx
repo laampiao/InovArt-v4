@@ -1,16 +1,15 @@
 "use client";
 
+import Image from "next/image";
 import { createElement, useEffect, useRef, useState } from "react";
-import {
-  getModelSceneUrl,
-  MODEL_VIEWER_SRC,
-  type ModelScene,
-} from "@/lib/model-scenes";
+import { getModelScene, MODEL_VIEWER_SRC, type ModelScene } from "@/lib/model-scenes";
 
 type ModelArtifactProps = {
   scene: ModelScene;
   label: string;
   className?: string;
+  decorative?: boolean;
+  animate?: boolean;
 };
 
 let viewerPromise: Promise<void> | null = null;
@@ -18,7 +17,6 @@ let viewerPromise: Promise<void> | null = null;
 function loadViewer() {
   if (customElements.get("model-viewer")) return Promise.resolve();
   if (viewerPromise) return viewerPromise;
-
   viewerPromise = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.type = "module";
@@ -37,62 +35,67 @@ function loadViewer() {
   return viewerPromise;
 }
 
-export function ModelArtifact({ scene, label, className = "" }: ModelArtifactProps) {
+export function ModelArtifact({ scene, label, className = "", decorative = false, animate = true }: ModelArtifactProps) {
   const rootRef = useRef<HTMLElement>(null);
   const [viewerReady, setViewerReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(true);
+  const { src, poster, orbit } = getModelScene(scene);
 
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-
+    let active = true;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => setReduceMotion(motion.matches);
+    motion.addEventListener("change", syncMotion);
     const load = () => {
-      setReduceMotion(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      loadViewer().then(() => setViewerReady(true), () => setFailed(true));
+      syncMotion();
+      loadViewer().then(
+        () => { if (active) setViewerReady(true); },
+        () => { if (active) setFailed(true); },
+      );
     };
-    if (!("IntersectionObserver" in window)) {
-      load();
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
+    const observer = "IntersectionObserver" in window
+      ? new IntersectionObserver(([entry]) => {
         if (!entry.isIntersecting) return;
-        observer.disconnect();
+        observer?.disconnect();
         load();
-      },
-      { rootMargin: "400px 0px" },
-    );
-    observer.observe(root);
-    return () => observer.disconnect();
+      }, { rootMargin: "400px 0px" })
+      : null;
+    if (observer) observer.observe(root);
+    else load();
+
+    return () => {
+      active = false;
+      observer?.disconnect();
+      motion.removeEventListener("change", syncMotion);
+    };
   }, []);
 
   return (
-    <figure ref={rootRef} className={`model-artifact ${className}`.trim()}>
-      {failed ? (
-        <p className="model-artifact__status" role="status">Objeto 3D temporariamente indisponível.</p>
-      ) : viewerReady ? (
-        createElement(
-          "model-viewer",
-          {
-            src: getModelSceneUrl(scene),
-            alt: label,
-            onError: () => setFailed(true),
-            autoplay: !reduceMotion,
-            "auto-rotate": !reduceMotion,
-            "camera-controls": true,
-            "disable-pan": true,
-            "disable-zoom": true,
-            "interaction-prompt": "none",
-            loading: "lazy",
-            "touch-action": "pan-y",
-          },
-          <span className="model-artifact__status" slot="poster">Carregando objeto 3D…</span>,
-        )
-      ) : (
-        <p className="model-artifact__status" aria-live="polite">Carregando objeto 3D…</p>
-      )}
+    <figure ref={rootRef} className={`model-artifact ${className}`.trim()} aria-hidden={decorative || undefined}>
+      {viewerReady && !failed ? createElement("model-viewer", {
+        src,
+        poster,
+        alt: decorative ? "" : label,
+        onError: () => setFailed(true),
+        "camera-orbit": orbit,
+        "auto-rotate": !decorative && !reduceMotion && animate,
+        "auto-rotate-delay": 0,
+        "rotation-per-second": "24deg",
+        "field-of-view": "32deg",
+        "environment-image": "neutral",
+        "shadow-intensity": "0.45",
+        "camera-controls": !decorative,
+        "disable-pan": true,
+        "disable-zoom": true,
+        "interaction-prompt": "none",
+        "touch-action": "pan-y",
+        loading: "eager",
+      }) : poster ? (
+        <Image className="model-artifact__poster" src={poster} alt={label} width={640} height={640} unoptimized />
+      ) : !decorative && <p role="status">{failed ? "Modelo 3D indisponível." : "Carregando objeto 3D…"}</p>}
     </figure>
   );
 }

@@ -1,4 +1,5 @@
 import { Footer } from "@/components/footer";
+import Link from "@/components/safe-link";
 import { Window } from "@/components/window";
 
 export const metadata = { title: "Sobre" };
@@ -9,16 +10,30 @@ export default function Page() {
       <section className="section grid-noise">
         <div className="site-shell">
           <div className="section-head">
-            <div>
-              <p className="eyebrow">Manifesto 03 / por que arquivar</p>
-              <h1>Sobre.</h1>
-            </div>
-            <p>O InovArt documenta o artesanato de Varginha como conhecimento vivo — não como catálogo genérico e não como loja.</p>
+            <h1>Sobre.</h1>
+            <p>O InovArt é um acervo digital dedicado a divulgar, preservar e valorizar a criação artística humana.</p>
           </div>
+
           <div className="cards">
-            <Window label="01_presenca"><div style={{ padding: "2rem" }}><h2>Gente antes de produto.</h2><p style={{ color: "var(--muted)", lineHeight: 1.7 }}>Cada registro começa pela pessoa, pelo território e pelo modo de fazer.</p></div></Window>
-            <Window label="02_contexto"><div style={{ padding: "2rem" }}><h2>Processo antes de tendência.</h2><p style={{ color: "var(--muted)", lineHeight: 1.7 }}>Materiais, gestos e transmissão de saberes recebem o mesmo espaço que o objeto final.</p></div></Window>
-            <Window label="03_consentimento"><div style={{ padding: "2rem" }}><h2>Publicação com cuidado.</h2><p style={{ color: "var(--muted)", lineHeight: 1.7 }}>Submissões passam por revisão editorial e consentimento antes de entrarem no acervo.</p></div></Window>
+            <Window label="Origem">
+              <div className="institutional-panel">
+                <h2>Um projeto de extensão que nasceu em Varginha.</h2>
+                <p>O projeto começou documentando o artesanato local. Hoje, o acervo reúne contribuições de artistas de diferentes localidades e áreas de atuação.</p>
+              </div>
+            </Window>
+            <Window label="Acervo">
+              <div className="institutional-panel">
+                <h2>Obras e processos em muitas linguagens.</h2>
+                <p>Da pintura à animação, da cerâmica à música, o acervo reúne práticas tradicionais e digitais e registra as técnicas e escolhas de quem cria.</p>
+              </div>
+            </Window>
+            <Window label="Curadoria">
+              <div className="institutional-panel">
+                <h2>Autoria humana e publicação cuidadosa.</h2>
+                <p>A equipe revisa as propostas antes de publicar. O acervo acolhe ferramentas digitais usadas no processo criativo e aplica diretrizes para proteger a autoria.</p>
+                <Link className="button" href="/diretrizes">Ler diretrizes editoriais</Link>
+              </div>
+            </Window>
           </div>
         </div>
       </section>

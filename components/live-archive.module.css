@@ -1,0 +1,46 @@
+.cardCopy {
+  padding-right: 1.75rem;
+}
+
+.identity {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+}
+
+.identity > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.portrait {
+  width: 3rem;
+  height: 3rem;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.artistWithoutCover {
+  align-self: start;
+  min-height: 0;
+}
+
+.artistWithoutCover .cardCopy {
+  padding-block: .25rem;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  margin-block-start: 1.5rem;
+}
+
+.pagination button:disabled {
+  opacity: .45;
+  cursor: default;
+}

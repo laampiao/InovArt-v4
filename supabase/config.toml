@@ -1,4 +1,40 @@
-project_id = "test-artesao"
+project_id = "inovart-local"
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+port = 54322
+major_version = 17
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[local_smtp]
+enabled = true
+port = 54324
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = ["http://127.0.0.1:5173/**", "http://localhost:5173/**"]
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+double_confirm_changes = true
+max_frequency = "1s"
+
+[auth.email.template.confirmation]
+subject = "Confirme sua conta no InovArt"
+content_path = "./supabase/templates/confirmacao.html"
+
+[auth.email.template.recovery]
+subject = "Redefina sua senha no InovArt"
+content_path = "./supabase/templates/recuperacao.html"
+
 [functions.inovart-api]
 verify_jwt = false
-# Custom server-to-server token is verified inside the function; admin JWTs are also checked with getUser().
+# A própria função autentica chamadas do proxy e valida sessões editoriais no Auth.

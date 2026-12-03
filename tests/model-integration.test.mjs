@@ -1,96 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import {
-  MODEL_SCENES,
-  MODEL_VIEWER_SRC,
-  getModelSceneUrl,
-} from "../lib/model-scenes.ts";
+import { readFile } from "node:fs/promises";
+import { MODEL_SCENES, MODEL_VIEWER_SRC, getModelScene } from "../lib/model-scenes.ts";
+const local = (path) => new URL(path, import.meta.url);
 
-test("uses the local GLTF objects with the pinned model viewer", async () => {
-  assert.equal(
-    MODEL_VIEWER_SRC,
-    "https://ajax.googleapis.com/ajax/libs/model-viewer/4.3.1/model-viewer.min.js",
-  );
-  assert.deepEqual(Object.keys(MODEL_SCENES), [
-    "metalSphere",
-    "metalCone",
-    "metalCross",
-    "metalOrbit",
-    "metalFrame",
-    "alien",
-  ]);
-  assert.equal(getModelSceneUrl("metalSphere"), "/models/dark-metal/sphere.gltf");
-  assert.equal(getModelSceneUrl("alien"), "/models/purple-alien.gltf");
-
-  for (const modelUrl of Object.values(MODEL_SCENES)) {
-    await access(fileURLToPath(new URL(`../public${modelUrl}`, import.meta.url)));
+test("the carousel uses original geometry files with per-model licenses and a preserved vase", async () => {
+  assert.equal(MODEL_VIEWER_SRC, "https://ajax.googleapis.com/ajax/libs/model-viewer/4.3.1/model-viewer.min.js");
+  assert.ok(MODEL_SCENES.length >= 12);
+  const credits = JSON.parse(await readFile(local("../public/models/arte/licenciados/creditos.json"), "utf8"));
+  assert.equal(credits.length, MODEL_SCENES.length - 1);
+  for (const scene of MODEL_SCENES.slice(1)) {
+    const { src } = getModelScene(scene);
+    const model = await readFile(local("../public" + src));
+    assert.equal(model.toString("ascii", 0, 4), "glTF");
+    const stored = JSON.parse(model.toString("utf8", 20, 20 + model.readUInt32LE(12)));
+    assert.ok(stored.meshes.length > 0);
+    assert.ok(model.length < 600000);
+    const entry = credits.find(({ key }) => src.endsWith("/" + key + ".glb"));
+    assert.ok(entry.author);
+    assert.match(entry.source, /^https:\/\/poly\.pizza\/m\//);
+    assert.match(entry.license, /^https:\/\/creativecommons\.org\//);
   }
+  const { src, poster } = getModelScene("ceramicVessel");
+  const original = JSON.parse(await readFile(local("../public" + src), "utf8"));
+  assert.equal(original.nodes[0].name, "Vaso de cerâmica");
+  const png = await readFile(local("../public" + poster));
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
 });
 
-test("preserves colored materials and isolated dark-metal roots", async () => {
-  const darkScenes = Object.entries(MODEL_SCENES).filter(([name]) => name.startsWith("metal"));
-
-  for (const [, modelUrl] of darkScenes) {
-    const source = await readFile(
-      fileURLToPath(new URL(`../public${modelUrl}`, import.meta.url)),
-      "utf8",
-    );
-    const model = JSON.parse(source);
-    assert.equal(model.scenes[0].nodes.length, 1);
-    assert.ok(model.materials.length >= 3);
-    assert.equal(model.buffers[0].uri, "shared.bin");
-  }
-
-  const alien = JSON.parse(
-    await readFile(
-      fileURLToPath(new URL("../public/models/purple-alien.gltf", import.meta.url)),
-      "utf8",
-    ),
-  );
-  assert.equal(alien.materials[1].name, "Alien purple");
-  assert.ok(alien.materials[1].pbrMetallicRoughness.baseColorFactor[2] > 0.8);
-});
-
-test("renders each 3D object without an editorial panel", async () => {
-  const component = await readFile(
-    fileURLToPath(new URL("../components/model-artifact.tsx", import.meta.url)),
-    "utf8",
-  );
-  const home = await readFile(
-    fileURLToPath(new URL("../app/page.tsx", import.meta.url)),
-    "utf8",
-  );
-  const hero = await readFile(
-    fileURLToPath(new URL("../components/hero.tsx", import.meta.url)),
-    "utf8",
-  );
-  const about = await readFile(
-    fileURLToPath(new URL("../app/sobre/page.tsx", import.meta.url)),
-    "utf8",
-  );
-  const styles = await readFile(
-    fileURLToPath(new URL("../app/refinements.css", import.meta.url)),
-    "utf8",
-  );
-
-  assert.doesNotMatch(component, /model-artifact__stage/);
-  assert.doesNotMatch(component, /<figcaption/);
-  assert.doesNotMatch(component, /OBJETO_3D/);
-  assert.match(component, /"auto-rotate": !reduceMotion/);
-  assert.match(component, /"disable-zoom": true/);
-  assert.doesNotMatch(home, /model-scatter/);
-  assert.equal(home.match(/className="model-ornament/g)?.length, 5);
-  assert.equal(hero.match(/className="model-ornament/g)?.length, 1);
-  for (const scene of Object.keys(MODEL_SCENES).filter((name) => name.startsWith("metal"))) {
-    assert.match(home, new RegExp(`scene="${scene}"`));
-  }
-  assert.doesNotMatch(home, /scene="alien"/);
-  assert.match(hero, /scene="alien"/);
-  assert.match(hero, /model-ornament--hero-alien/);
-  assert.match(styles, /\.model-ornament--hero-alien\s*\{[^}]*right:clamp\(1rem/);
-  assert.match(styles, /\.model-ornament--cross\s*\{[^}]*left:auto;[^}]*right:-/);
-  assert.doesNotMatch(about, /scene="alien"/);
-  assert.doesNotMatch(about, /ModelArtifact/);
+test("work-first layout and carousel support manual movement, a pause and reduced motion", async () => {
+  const [model, home, hero, carousel, contact] = await Promise.all([
+    "../components/model-artifact.tsx", "../app/page.tsx", "../components/hero.tsx",
+    "../components/art-model-carousel.tsx", "../app/contato/page.tsx",
+  ].map((path) => readFile(local(path), "utf8")));
+  assert.ok(home.indexOf('kind="works"') < home.indexOf('kind="artisans"'));
+  assert.match(hero, /<ArtModelCarousel \/>/);
+  assert.match(carousel, /Objeto anterior/);
+  assert.match(carousel, /Próximo objeto/);
+  assert.match(carousel, /setTimeout/);
+  assert.match(carousel, /reduced !== false/);
+  assert.match(model, /"auto-rotate": !decorative && !reduceMotion && animate/);
+  assert.match(model, /IntersectionObserver/);
+  assert.match(contact, /<ContactForm/);
 });

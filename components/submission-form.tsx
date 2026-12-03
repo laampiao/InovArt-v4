@@ -3,6 +3,11 @@
 import Link from "./safe-link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { submissionSchema } from "@/lib/validation";
+import { CATEGORY_SELECTION } from "@/lib/archive";
+import type { Category } from "@/lib/artistic-taxonomy";
+import { splitArtisticTerms } from "@/lib/artistic-terms";
+import { TaxonomyField } from "@/components/taxonomy-field";
+import { AUTHORSHIP_POLICY_VERSION, authorshipStatement } from "@/supabase/functions/_shared/authorship";
 import { apiRequest } from "@/lib/api-client";
 import { createClient } from "@/lib/supabase";
 import { parseBrlToCents } from "@/lib/currency";
@@ -16,7 +21,7 @@ const accepted = [...SUBMISSION_IMAGE_TYPES];
 const maxMegapixels = SUBMISSION_IMAGE_MAX_PIXELS / 1_000_000;
 const maxSourceMegabytes = SOURCE_IMAGE_MAX_BYTES / (1024 * 1024);
 
-type CraftOption = { id: string; name: string };
+
 type SubmissionUpload = { field: string; path: string; token: string };
 type PrepareSubmissionResponse = Record<string, unknown> & {
   received: boolean;
@@ -38,27 +43,22 @@ export function SubmissionForm() {
   const [busy, setBusy] = useState(false);
   const [received, setReceived] = useState(false);
   const [invalidField, setInvalidField] = useState("");
-  const [crafts, setCrafts] = useState<CraftOption[]>([]);
-  const [craftStatus, setCraftStatus] = useState("Carregando ofícios disponíveis…");
-  const [regionWithheld, setRegionWithheld] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [classificationStatus, setClassificationStatus] = useState("Carregando a classificação artística…");
 
   useEffect(() => {
     let active = true;
     createClient()
       .from("categories")
-      .select("id,name")
-      .order("name")
+      .select(CATEGORY_SELECTION)
+      .neq("kind", "legacy")
       .then(({ data, error }) => {
         if (!active) return;
-        const options = (data || []) as CraftOption[];
-        setCrafts(options);
-        setCraftStatus(
-          error
-            ? "Não foi possível consultar os ofícios. Recarregue a página."
-            : options.length
-              ? "Lista sincronizada com o catálogo editorial."
-              : "Nenhum ofício está disponível no momento.",
-        );
+        const options = (data || []) as Category[];
+        setCategories(options);
+        setClassificationStatus(error || !options.length
+          ? "A classificação está indisponível. Recarregue a página para tentar novamente."
+          : "");
       });
     return () => {
       active = false;
@@ -72,22 +72,34 @@ export function SubmissionForm() {
     const works = Array.from({ length: workCount }, (_, index) => ({
       title: String(raw.get(`work_title_${index}`) || ""),
       description: String(raw.get(`work_description_${index}`) || ""),
-      materials: String(raw.get(`work_materials_${index}`) || "")
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean),
+      materials: splitArtisticTerms(raw.get(`work_materials_${index}`)),
+      tools: splitArtisticTerms(raw.get(`work_tools_${index}`)),
+      styles: splitArtisticTerms(raw.get(`work_styles_${index}`)),
+      genres: splitArtisticTerms(raw.get(`work_genres_${index}`)),
+      category_ids: raw.getAll(`work_categories_${index}`),
+      authorship: raw.get(`work_authorship_${index}`),
+
       price_cents: parseBrlToCents(raw.get(`work_price_${index}`)),
       shipping_details: String(raw.get(`work_shipping_${index}`) || ""),
     }));
     const parsed = submissionSchema.safeParse({
-      ...Object.fromEntries(raw),
-      neighborhood: regionWithheld ? "" : String(raw.get("neighborhood") || ""),
-      region_withheld: regionWithheld,
+      name: raw.get("name"),
+      email: raw.get("email"),
+      phone: raw.get("phone"),
+      instagram: raw.get("instagram"),
+      website_url: raw.get("website_url"),
+      whatsapp: raw.get("whatsapp"),
+      bio: raw.get("bio"),
+      city: raw.get("city"),
+      category_ids: raw.getAll("category_ids"),
+      authorship_policy_version: AUTHORSHIP_POLICY_VERSION,
       works,
       consent: raw.get("consent") === "on",
       public_email: raw.get("public_email") === "on",
       public_phone: raw.get("public_phone") === "on",
       public_instagram: raw.get("public_instagram") === "on",
+      public_website: raw.get("public_website") === "on",
+      public_whatsapp: raw.get("public_whatsapp") === "on",
     });
 
     if (!parsed.success) {
@@ -96,6 +108,12 @@ export function SubmissionForm() {
         title: "title",
         description: "description",
         materials: "materials",
+        tools: "tools",
+        styles: "styles",
+        genres: "genres",
+        category_ids: "categories",
+        authorship: "authorship",
+
         price_cents: "price",
         shipping_details: "shipping",
       };
@@ -105,12 +123,13 @@ export function SubmissionForm() {
           ? `work_${workFieldNames[key] || "title"}_${Number(path[1] || 0)}`
           : String(path[0] || "bio");
       setInvalidField(field);
-      setState(
-        "Confira os campos obrigatórios, o preço informado e os limites de texto antes de continuar.",
-      );
-      requestAnimationFrame(() =>
-        (form.elements.namedItem(field) as HTMLElement | null)?.focus(),
-      );
+      const issue = parsed.error.issues[0];
+      setState(issue?.code === "custom" ? issue.message :
+        "Confira os campos obrigatórios, o preço informado e os limites de texto antes de continuar.");
+      requestAnimationFrame(() => {
+        const target = document.getElementById(field) || form.elements.namedItem(field);
+        if (target instanceof HTMLElement) target.focus();
+      });
       return;
     }
 
@@ -219,7 +238,7 @@ export function SubmissionForm() {
         });
       }
       form.reset();
-      setRegionWithheld(false);
+
       setWorkCount(1);
       requestId.current = null;
       sessionToken.current = null;
@@ -276,50 +295,13 @@ export function SubmissionForm() {
           />
         </div>
         <div className="field">
-          <label htmlFor="craft_category_id">Ofício / técnica *</label>
-          <select
-            id="craft_category_id"
-            name="craft_category_id"
-            required
-            defaultValue=""
-            disabled={!crafts.length}
-            aria-invalid={invalidField === "craft_category_id" || undefined}
-            aria-describedby="craft-status"
-          >
-            <option value="" disabled>
-              Selecione um ofício
-            </option>
-            {crafts.map((craft) => (
-              <option key={craft.id} value={craft.id}>
-                {craft.name}
-              </option>
-            ))}
-          </select>
-          <small id="craft-status" role="status">
-            {craftStatus}
-          </small>
+          <label htmlFor="city">Cidade (opcional)</label>
+          <input id="city" name="city" maxLength={120} autoComplete="address-level2" />
+          <small>Se você preencher, a cidade poderá aparecer no perfil publicado.</small>
         </div>
-        <div className="field">
-          <label htmlFor="neighborhood">Bairro / região</label>
-          <input
-            id="neighborhood"
-            name="neighborhood"
-            maxLength={120}
-            disabled={regionWithheld}
-            placeholder={regionWithheld ? "Informação preservada" : "Ex.: Centro"}
-            aria-invalid={invalidField === "neighborhood" || undefined}
-            aria-describedby={invalidField === "neighborhood" ? "submission-status" : undefined}
-          />
-        </div>
-        <label className="check-row region-privacy-control">
-          <input
-            type="checkbox"
-            name="region_withheld"
-            checked={regionWithheld}
-            onChange={(event) => setRegionWithheld(event.target.checked)}
-          />
-          Prefiro não informar publicamente minha região.
-        </label>
+        {categories.length > 0
+          ? <TaxonomyField categories={categories} name="category_ids" label="Áreas e especialidades de atuação *" invalid={invalidField === "category_ids"} />
+          : <p className="full" role="status">{classificationStatus}</p>}
         <div className="field">
           <label htmlFor="email">E-mail *</label>
           <input
@@ -340,6 +322,15 @@ export function SubmissionForm() {
         <div className="field">
           <label htmlFor="instagram">Instagram</label>
           <input id="instagram" name="instagram" placeholder="@usuario" maxLength={100} />
+        </div>
+        <div className="field">
+          <label htmlFor="website_url">Site ou portfólio</label>
+          <input id="website_url" name="website_url" type="url" autoComplete="url" maxLength={500} placeholder="https://" aria-invalid={invalidField === "website_url" || undefined} />
+        </div>
+        <div className="field">
+          <label htmlFor="whatsapp">WhatsApp</label>
+          <input id="whatsapp" name="whatsapp" type="tel" maxLength={32} placeholder="+55 35 99999-0000" aria-invalid={invalidField === "whatsapp" || undefined} />
+          <small>Inclua o código do país e o DDD.</small>
         </div>
         <div className="field full">
           <label htmlFor="bio">Sua história e seu processo *</label>
@@ -383,6 +374,21 @@ export function SubmissionForm() {
                   maxLength={1200}
                 />
               </div>
+              {[
+                ["tools", "Ferramentas"],
+                ["styles", "Estilos"],
+                ["genres", "Gêneros"],
+              ].map(([field, label]) => (
+                <div className="field" key={field}>
+                  <label htmlFor={`work_${field}_${index}`}>{label}, separados por vírgula</label>
+                  <input id={`work_${field}_${index}`} name={`work_${field}_${index}`} maxLength={1200} />
+                </div>
+              ))}
+              {categories.length > 0 && <TaxonomyField categories={categories} name={`work_categories_${index}`} label="Classificação da obra *" invalid={invalidField === `work_categories_${index}`} />}
+              <label className="check-row full">
+                <input id={`work_authorship_${index}`} name={`work_authorship_${index}`} value="human_original" type="checkbox" required />
+                {authorshipStatement}
+              </label>
               <div className="field">
                 <label htmlFor={`work_price_${index}`}>Preço em R$</label>
                 <input
@@ -455,6 +461,8 @@ export function SubmissionForm() {
             ["public_email", "Divulgar e-mail"],
             ["public_phone", "Divulgar telefone"],
             ["public_instagram", "Divulgar Instagram"],
+            ["public_website", "Divulgar site ou portfólio"],
+            ["public_whatsapp", "Divulgar WhatsApp"],
           ].map(([name, text]) => (
             <label className="check-row" key={name}>
               <input type="checkbox" name={name} />
@@ -470,11 +478,10 @@ export function SubmissionForm() {
         </div>
         <label className="full check-row">
           <input type="checkbox" required name="consent" />
-          Autorizo a avaliação editorial e a publicação dos dados e imagens enviados no InovArt.
-          Declaro ter autorização para compartilhar esse material.
+          <span>Autorizo a avaliação editorial e a publicação dos dados e imagens enviados. Declaro ter permissão para compartilhar o material e aceito as <Link href="/diretrizes" className="text-link">diretrizes de publicação</Link>.</span>
         </label>
         <div className="full">
-          <button className="button primary" disabled={busy || !crafts.length}>
+          <button className="button primary" disabled={busy || !categories.length}>
             {busy ? "Enviando…" : "Enviar para avaliação →"}
           </button>
         </div>
